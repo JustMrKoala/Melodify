@@ -36,12 +36,15 @@ For search and downloads Melodify needs `yt-dlp` (in your PATH, next to the exe,
 * Titles are cleaned up ("Official Video" removed, artist and title split) and can be edited
 
 **Search and downloads**
-* YouTube search with a "Top result", or paste a link to a video or a whole playlist
+* Search shows official songs (from YouTube Music, with the real artist and album) apart from videos uploaded by anyone, so covers and slowed versions no longer win
+* Search for artists and bands: their page shows their popular songs, ready to download, even if you have none yet
+* Paste a link to a video or a whole playlist
 * Download queue with parallel downloads, progress, speed, cancel and retry
 * Update yt-dlp from inside the app
 
 **Lyrics and visuals**
 * Synced lyrics (lrclib.net) that scroll along; click a line to jump there
+* Lyrics are saved with every download, so they also work offline
 * Per song offset, and paste your own lyrics (LRC works too)
 * Now Playing screen tinted by the cover, with a live spectrum visualizer
 * Mini player that stays on top

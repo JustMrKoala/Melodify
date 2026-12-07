@@ -73,8 +73,9 @@ pub fn paint_art(ui: &Ui, rect: Rect, song: Option<&Song>, radius: f32) {
             .show_loading_spinner(false)
             .paint_at(ui, rect);
     } else if let Some(u) = &s.thumbnail_url {
+        let uv = if u.contains("ytimg") { Rect::from_min_max(pos2(0.21875, 0.0), pos2(0.78125, 1.0)) } else { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) };
         egui::Image::new(u.as_str())
-            .uv(Rect::from_min_max(pos2(0.21875, 0.0), pos2(0.78125, 1.0)))
+            .uv(uv)
             .corner_radius(r)
             .show_loading_spinner(false)
             .paint_at(ui, rect);

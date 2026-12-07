@@ -80,6 +80,37 @@ fn cache_path(id: &str) -> std::path::PathBuf {
     paths().lyrics.join(format!("{safe}.json"))
 }
 
+/// Fetches lyrics for songs that have none on disk yet, slowly and in the
+/// background, so they also show without internet later. Songs where the
+/// lookup failed (no connection) are tried again on the next start.
+pub fn backfill(songs: Vec<(String, String, String, f64)>) {
+    let todo: Vec<_> = songs.into_iter().filter(|(id, ..)| !cache_path(id).exists()).collect();
+    if todo.is_empty() {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("lyrics-backfill".into())
+        .spawn(move || {
+            // let the start up settle first
+            std::thread::sleep(Duration::from_secs(15));
+            let mut errors = 0;
+            for (id, title, artist, duration) in todo {
+                if cache_path(&id).exists() {
+                    continue;
+                }
+                if let LyricsState::Error(_) = resolve(&Request { id, title, artist, duration, force: false }) {
+                    errors += 1;
+                    if errors >= 3 {
+                        // offline: stop and try again next time
+                        return;
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(700));
+            }
+        })
+        .ok();
+}
+
 pub fn save_custom(id: &str, lyrics: &Lyrics) {
     let entry = CacheEntry { found: true, lyrics: lyrics.clone() };
     if let Ok(s) = serde_json::to_string(&entry) {

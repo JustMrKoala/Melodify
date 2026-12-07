@@ -4,7 +4,7 @@ use crate::util::hidden_command;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct SearchResult {
     pub id: String,
     pub title: String,
@@ -12,9 +12,20 @@ pub struct SearchResult {
     pub duration: f64,
     pub thumbnail: String,
     pub views: Option<u64>,
+    /// Set for official songs from YouTube Music: the real artist and album.
+    pub artist: Option<String>,
+    pub artist_id: Option<String>,
+    pub album: Option<String>,
+    /// Square album cover (official songs only).
+    pub cover: Option<String>,
 }
 
 impl SearchResult {
+    /// An official release (from YouTube Music) rather than an upload by anyone.
+    pub fn is_official(&self) -> bool {
+        self.artist.is_some()
+    }
+
     pub fn url(&self) -> String {
         format!("https://www.youtube.com/watch?v={}", self.id)
     }
@@ -95,6 +106,7 @@ fn parse_entry(e: &Value) -> Option<SearchResult> {
         id,
         title,
         channel,
+        ..Default::default()
     })
 }
 
@@ -137,6 +149,35 @@ pub fn resolve_url(bin: &Path, url: &str) -> Result<(String, Vec<SearchResult>),
     }
 }
 
+/// Words that mark a remake of a song rather than the song itself.
+const REMAKES: [&str; 14] = [
+    "slowed", "sped up", "speed up", "nightcore", "reverb", "8d", "karaoke", "cover", "instrumental", "piano version",
+    "1 hour", "tiktok", "bass boosted", "lofi",
+];
+
+/// Orders official songs: the ones that match the search come first, and
+/// remakes (slowed, nightcore, covers) only when the search asks for them.
+pub fn rank_songs(mut songs: Vec<SearchResult>, query: &str) -> Vec<SearchResult> {
+    let q = query.to_lowercase();
+    let words: Vec<&str> = q.split_whitespace().collect();
+    let asks_remake = REMAKES.iter().any(|b| q.contains(b));
+    let score = |i: usize, r: &SearchResult| -> i64 {
+        let t = r.title.to_lowercase();
+        let a = r.artist.as_deref().unwrap_or("").to_lowercase();
+        let mut s = words.iter().filter(|w| t.contains(*w) || a.contains(*w)).count() as i64 * 10;
+        let remake = REMAKES.iter().any(|b| t.contains(b) || a.contains(b));
+        if remake && !asks_remake {
+            s -= 60;
+        }
+        // plays settle near ties: a billion plays is worth about one word
+        s += r.views.map_or(0, |v| ((v.max(1) as f64).log10() as i64).min(10));
+        s - i as i64 * 2
+    };
+    let mut scored: Vec<(i64, SearchResult)> = songs.drain(..).enumerate().map(|(i, r)| (score(i, &r), r)).collect();
+    scored.sort_by(|a, b| b.0.cmp(&a.0));
+    scored.into_iter().map(|(_, r)| r).collect()
+}
+
 /// Scores how likely a result is the "real" song for a query.
 pub fn best_match(results: &[SearchResult], query: &str) -> Option<usize> {
     let q = query.to_lowercase();
@@ -156,7 +197,7 @@ pub fn best_match(results: &[SearchResult], query: &str) -> Option<usize> {
         if t.contains("official") {
             s += 8;
         }
-        for bad in ["cover", "karaoke", "reaction", "instrumental", "1 hour", "8d", "nightcore", "tutorial"] {
+        for bad in REMAKES.iter().copied().chain(["reaction", "tutorial"]) {
             if t.contains(bad) && !q.contains(bad) {
                 s -= 30;
             }
@@ -263,6 +304,19 @@ pub fn compress(ffmpeg: &Path, file: &Path) -> Result<PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn remakes_go_down() {
+        let song = |t: &str, a: &str, v: u64| super::SearchResult { title: t.into(), artist: Some(a.into()), views: Some(v), ..Default::default() };
+        let r = super::rank_songs(
+            vec![song("505 (slowed + reverb)", "someone", 4_500), song("505", "Arctic Monkeys", 1_300_000_000), song("Arabella", "Arctic Monkeys", 300_000_000)],
+            "505",
+        );
+        assert_eq!(r[0].title, "505");
+        assert_eq!(r[2].title, "505 (slowed + reverb)");
+        let r = super::rank_songs(vec![song("505", "Arctic Monkeys", 1), song("505 (slowed + reverb)", "x", 1)], "505 slowed");
+        assert_eq!(r[0].title, "505 (slowed + reverb)");
+    }
+
     #[test]
     #[ignore]
     fn online_search_and_lyrics() {

@@ -2,7 +2,8 @@
 
 use super::theme::{self, *};
 use super::widgets::*;
-use crate::app::{audio_eq_presets, Action, App, LibChip, Modal, View};
+use crate::app::{audio_eq_presets, Action, App, ArtistOnline, LibChip, Modal, SearchTab, TopResult, View};
+use crate::ytmusic::Artist;
 use crate::downloads::JobState;
 use crate::library::{AudioFormat, Library, SortKey, Song};
 use crate::lyrics::LyricsState;
@@ -456,18 +457,149 @@ impl App {
                 });
             });
             ui.add_space(14.0);
-        } else if let Some(bi) = self.search.best {
-            if let Some(best) = results.get(bi).cloned() {
-                section_title(ui, "Top result");
-                self.top_result(ui, &best);
-                ui.add_space(8.0);
+            section_title(ui, "Videos");
+            for (i, r) in results.iter().enumerate() {
+                self.result_row(ui, r, i, time);
             }
+            return;
         }
 
-        section_title(ui, if self.search.playlist_title.is_some() { "Videos" } else { "Songs" });
-        for (i, r) in results.iter().enumerate() {
-            self.result_row(ui, r, i, time);
+        let songs = self.search.songs.clone();
+        let artists = self.search.artists.clone();
+        ui.horizontal(|ui| {
+            let tabs = [
+                (SearchTab::All, "All", 1),
+                (SearchTab::Songs, "Songs", songs.len()),
+                (SearchTab::Videos, "Videos", results.len()),
+                (SearchTab::Artists, "Artists", artists.len()),
+            ];
+            for (tab, label, n) in tabs {
+                if n > 0 && chip(ui, label, self.search.tab == tab, accent).clicked() {
+                    self.search.tab = tab;
+                }
+            }
+        });
+        ui.add_space(12.0);
+
+        match self.search.tab {
+            SearchTab::All => {
+                if let Some(top) = self.search.top.clone() {
+                    section_title(ui, "Top result");
+                    match top {
+                        TopResult::Artist(a) => self.top_artist(ui, &a),
+                        TopResult::Song(r) => self.top_result(ui, &r),
+                    }
+                    ui.add_space(8.0);
+                }
+                if !songs.is_empty() {
+                    if section_more(ui, "Songs", "Official releases", songs.len() > 5) {
+                        self.search.tab = SearchTab::Songs;
+                    }
+                    for (i, r) in songs.iter().take(5).enumerate() {
+                        self.result_row(ui, r, i, time);
+                    }
+                    ui.add_space(10.0);
+                }
+                if !artists.is_empty() {
+                    if section_more(ui, "Artists", "", artists.len() > 5) {
+                        self.search.tab = SearchTab::Artists;
+                    }
+                    self.artist_cards(ui, &artists[..artists.len().min(5)], true);
+                    ui.add_space(10.0);
+                }
+                if !results.is_empty() {
+                    if section_more(ui, "Videos", "Uploads by anyone: covers, live versions, edits", results.len() > 6) {
+                        self.search.tab = SearchTab::Videos;
+                    }
+                    for (i, r) in results.iter().take(6).enumerate() {
+                        self.result_row(ui, r, i, time);
+                    }
+                }
+            }
+            SearchTab::Songs => {
+                section_title(ui, "Songs");
+                for (i, r) in songs.iter().enumerate() {
+                    self.result_row(ui, r, i, time);
+                }
+            }
+            SearchTab::Videos => {
+                section_title(ui, "Videos");
+                for (i, r) in results.iter().enumerate() {
+                    self.result_row(ui, r, i, time);
+                }
+            }
+            SearchTab::Artists => {
+                section_title(ui, "Artists");
+                self.artist_cards(ui, &artists, false);
+            }
         }
+    }
+
+    /// Round artist pictures with their name. `one_row` keeps them on a single line.
+    fn artist_cards(&mut self, ui: &mut Ui, artists: &[Artist], one_row: bool) {
+        let gap = 18.0;
+        let avail = ui.available_width();
+        let cols = (((avail + gap) / (170.0 + gap)).floor() as usize).clamp(2, 8);
+        let w = (avail - gap * (cols as f32 - 1.0)) / cols as f32;
+        let list = if one_row { &artists[..artists.len().min(cols)] } else { artists };
+        for chunk in list.chunks(cols) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                for a in chunk {
+                    let (rect, resp) = ui.allocate_exact_size(vec2(w, w + 52.0), Sense::click());
+                    if !ui.is_rect_visible(rect) {
+                        continue;
+                    }
+                    let t = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+                    ui.painter().rect_filled(rect, 10.0, with_alpha(CARD_HOVER, t));
+                    let pic = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(w - 24.0, w - 24.0));
+                    ui.painter().circle_filled(pic.center(), pic.width() / 2.0, CARD_HOVER);
+                    ui.painter().text(pic.center(), Align2::CENTER_CENTER, "\u{266B}", font(pic.width() * 0.3), TEXT_FAINT);
+                    if !a.thumbnail.is_empty() {
+                        egui::Image::new(a.thumbnail.as_str())
+                            .corner_radius(CornerRadius::same((pic.width() / 2.0).min(255.0) as u8))
+                            .show_loading_spinner(false)
+                            .paint_at(ui, pic);
+                    }
+                    let p = ui.painter();
+                    let name = truncate_galley(p, &a.name, font_bold(14.5), TEXT, w - 20.0);
+                    p.galley(pos2(rect.left() + 12.0, pic.bottom() + 10.0), name, TEXT);
+                    p.text(pos2(rect.left() + 12.0, pic.bottom() + 32.0), Align2::LEFT_TOP, "Artist", font(12.5), TEXT_DIM);
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        self.actions.push(Action::Navigate(View::Artist(a.name.clone())));
+                    }
+                }
+            });
+            ui.add_space(gap - 8.0);
+        }
+    }
+
+    fn top_artist(&mut self, ui: &mut Ui, a: &Artist) {
+        let accent = self.accent;
+        Frame::new().fill(CARD).corner_radius(14).inner_margin(Margin::same(18)).show(ui, |ui| {
+            ui.set_width(ui.available_width().min(560.0));
+            ui.horizontal(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(112.0, 112.0), Sense::hover());
+                ui.painter().circle_filled(rect.center(), 56.0, CARD_HOVER);
+                if !a.thumbnail.is_empty() {
+                    egui::Image::new(a.thumbnail.as_str()).corner_radius(56).paint_at(ui, rect);
+                }
+                ui.add_space(8.0);
+                ui.vertical(|ui| {
+                    ui.add_space(8.0);
+                    ui.add(egui::Label::new(RichText::new(&a.name).font(font_bold(26.0))).truncate());
+                    let mut sub = "Artist".to_string();
+                    if !a.audience.is_empty() {
+                        sub.push_str(&format!(" \u{00b7} {}", a.audience));
+                    }
+                    ui.label(RichText::new(sub).color(TEXT_DIM));
+                    ui.add_space(10.0);
+                    if accent_button(ui, "Open artist", accent).clicked() {
+                        self.actions.push(Action::Navigate(View::Artist(a.name.clone())));
+                    }
+                });
+            });
+        });
     }
 
     fn ui_browse(&mut self, ui: &mut Ui) {
@@ -530,16 +662,24 @@ impl App {
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(112.0, 112.0), Sense::hover());
                 ui.painter().rect_filled(rect, 10.0, CARD_HOVER);
-                egui::Image::new(r.thumbnail.as_str())
-                    .uv(Rect::from_min_max(pos2(0.21875, 0.0), pos2(0.78125, 1.0)))
-                    .corner_radius(10)
-                    .paint_at(ui, rect);
+                let uv = if r.cover.is_some() { Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)) } else { Rect::from_min_max(pos2(0.21875, 0.0), pos2(0.78125, 1.0)) };
+                egui::Image::new(r.thumbnail.as_str()).uv(uv).corner_radius(10).paint_at(ui, rect);
                 ui.add_space(8.0);
                 ui.vertical(|ui| {
-                    let (artist, title) = util::split_artist_title(&r.title, &r.channel);
+                    let (artist, title) = match &r.artist {
+                        Some(a) => (a.clone(), r.title.clone()),
+                        None => util::split_artist_title(&r.title, &r.channel),
+                    };
                     ui.add_space(8.0);
                     ui.add(egui::Label::new(RichText::new(&title).font(font_bold(26.0))).truncate());
-                    ui.label(RichText::new(format!("Song \u{00b7} {artist} \u{00b7} {}", fmt_time(r.duration))).color(TEXT_DIM));
+                    let mut sub = format!("Song \u{00b7} {artist}");
+                    if let Some(al) = &r.album {
+                        sub.push_str(&format!(" \u{00b7} {al}"));
+                    }
+                    if r.duration > 0.0 {
+                        sub.push_str(&format!(" \u{00b7} {}", fmt_time(r.duration)));
+                    }
+                    ui.label(RichText::new(sub).color(TEXT_DIM));
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if in_lib {
@@ -570,10 +710,11 @@ impl App {
         }
         let cy = rect.center().y;
         p.text(pos2(rect.left() + 20.0, cy), Align2::CENTER_CENTER, (i + 1).to_string(), font(13.0), TEXT_DIM);
-        let thumb = Rect::from_min_size(pos2(rect.left() + 40.0, cy - 27.0), vec2(96.0, 54.0));
+        let square = r.cover.is_some();
+        let thumb = Rect::from_min_size(pos2(rect.left() + 40.0, cy - 27.0), vec2(if square { 54.0 } else { 96.0 }, 54.0));
         p.rect_filled(thumb, 6.0, CARD_HOVER);
         egui::Image::new(r.thumbnail.as_str()).corner_radius(6).show_loading_spinner(false).paint_at(ui, thumb);
-        if r.duration > 0.0 {
+        if r.duration > 0.0 && !square {
             let g = p.layout_no_wrap(fmt_time(r.duration), font_bold(10.5), Color32::WHITE);
             let br = Rect::from_min_size(thumb.right_bottom() - g.size() - vec2(8.0, 6.0), g.size() + vec2(6.0, 2.0));
             p.rect_filled(br, 3.0, Color32::from_black_alpha(200));
@@ -587,7 +728,17 @@ impl App {
         let tc = if self.p.current.as_deref() == Some(r.id.as_str()) { accent } else { TEXT };
         p.galley(pos2(tx, cy - 19.0), truncate_galley(&p, &r.title, font(14.5), tc, tw), tc);
         let mut sub = r.channel.clone();
-        if let Some(v) = r.views {
+        if r.is_official() {
+            if let Some(al) = r.album.as_ref().filter(|al| **al != r.title) {
+                sub.push_str(&format!("  \u{00b7}  {al}"));
+            }
+            if r.duration > 0.0 {
+                sub.push_str(&format!("  \u{00b7}  {}", fmt_time(r.duration)));
+            }
+            if let Some(v) = r.views {
+                sub.push_str(&format!("  \u{00b7}  {} plays", compact_number(v)));
+            }
+        } else if let Some(v) = r.views {
             sub.push_str(&format!("  \u{00b7}  {} views", compact_number(v)));
         }
         p.galley(pos2(tx, cy + 3.0), truncate_galley(&p, &sub, font(12.5), TEXT_DIM, tw), TEXT_DIM);
@@ -673,7 +824,12 @@ impl App {
                 ui.label(RichText::new("No playlists yet").color(TEXT_DIM));
             }
         });
-        if menu_item(ui, "\u{1F50D}  More from this channel") {
+        if let Some(a) = &r.artist {
+            if menu_item(ui, "\u{1F464}  Go to artist") {
+                let first = a.split(", ").next().unwrap_or(a).to_string();
+                self.actions.push(Action::Navigate(View::Artist(first)));
+            }
+        } else if menu_item(ui, "\u{1F50D}  More from this channel") {
             self.actions.push(Action::Search(util::clean_channel(&r.channel)));
         }
         if menu_item(ui, "\u{1F310}  Open on YouTube") {
@@ -924,33 +1080,87 @@ impl App {
     // ------------------------------------------------------------------
     pub fn ui_artist(&mut self, ui: &mut Ui, artist: &str) {
         let accent = self.accent;
+        let time = ui.input(|i| i.time);
+        self.ensure_artist_page(artist);
         let ids = self.lib.songs_by_artist(artist);
         let plays: u32 = ids.iter().filter_map(|i| self.lib.song(i)).map(|s| s.play_count).sum();
         let first = ids.first().and_then(|i| self.lib.song(i)).cloned();
-        collection_header(ui, "ARTIST", artist, &format!("{} songs in your library \u{00b7} {} plays", ids.len(), plays), "", |ui, rect| {
-            paint_art(ui, rect, first.as_ref(), rect.width() / 2.0);
+        let (online, failed) = match self.artists_online.get(&artist.to_lowercase()) {
+            Some(ArtistOnline::Ready(p)) => (Some(p.clone()), None),
+            Some(ArtistOnline::Failed(e)) => (None, Some(e.clone())),
+            _ => (None, None),
+        };
+        let name = online.as_ref().map_or(artist.to_string(), |p| p.artist.name.clone());
+        let mut sub = Vec::new();
+        if let Some(a) = online.as_ref().map(|p| &p.artist.audience).filter(|a| !a.is_empty()) {
+            sub.push(a.clone());
+        }
+        sub.push(if ids.is_empty() {
+            "None in your library yet".to_string()
+        } else {
+            let n = if ids.len() == 1 { "1 song".to_string() } else { format!("{} songs", ids.len()) };
+            format!("{n} in your library \u{00b7} {plays} plays")
         });
+        let picture = online.as_ref().map(|p| p.artist.thumbnail.clone()).filter(|t| !t.is_empty());
+        collection_header(ui, "ARTIST", &name, &sub.join(" \u{00b7} "), "", |ui, rect| match &picture {
+            Some(url) => {
+                ui.painter().circle_filled(rect.center(), rect.width() / 2.0, CARD_HOVER);
+                egui::Image::new(url.as_str())
+                    .corner_radius(CornerRadius::same((rect.width() / 2.0).min(255.0) as u8))
+                    .paint_at(ui, rect);
+            }
+            None => paint_art(ui, rect, first.as_ref(), rect.width() / 2.0),
+        });
+        let popular = online.as_ref().map(|p| p.songs.clone()).unwrap_or_default();
         let playing_here = self.p.context == artist && self.p.playing;
         let (play, shuffle, more) = action_bar(ui, accent, playing_here, false);
         if play {
-            self.actions.push(Action::PlayList { ids: ids.clone(), start: 0, context: artist.to_string() });
+            if !ids.is_empty() {
+                self.actions.push(Action::PlayList { ids: ids.clone(), start: 0, context: artist.to_string() });
+            } else if let Some(top) = popular.first() {
+                self.actions.push(Action::Download { item: top.clone(), play: true, playlist: None });
+            }
         }
-        if shuffle {
+        if shuffle && !ids.is_empty() {
             self.actions.push(Action::PlayShuffled { ids: ids.clone(), context: artist.to_string() });
         }
         if more.clicked() {
             self.actions.push(Action::Search(artist.to_string()));
         }
+        ui.add_space(8.0);
+        if !ids.is_empty() {
+            section_title(ui, "In your library");
+            let (time, cur) = self.rc_parts(ui);
+            let rc = row_ctx(&self.lib, accent, cur.as_deref(), self.p.playing, time);
+            song_list(ui, &rc, &ids, artist, &RowKind::Normal, &mut self.actions);
+            ui.add_space(14.0);
+        }
         ui.horizontal(|ui| {
-            if ghost_button(ui, &format!("\u{1F50D}  Find more by {artist} on YouTube")).clicked() {
-                self.actions.push(Action::Search(format!("{artist} songs")));
+            section_title(ui, "Popular");
+            let missing: Vec<SearchResult> = popular.iter().take(10).filter(|r| !self.lib.songs.contains_key(&r.id)).cloned().collect();
+            if !missing.is_empty() {
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ghost_button(ui, &format!("\u{2B07}  Download top {}", missing.len())).clicked() {
+                        self.actions.push(Action::DownloadMany { items: missing.clone(), new_playlist: None });
+                    }
+                });
             }
         });
-        ui.add_space(8.0);
-        section_title(ui, "Popular in your library");
-        let (time, cur) = self.rc_parts(ui);
-        let rc = row_ctx(&self.lib, accent, cur.as_deref(), self.p.playing, time);
-        song_list(ui, &rc, &ids, artist, &RowKind::Normal, &mut self.actions);
+        if let Some(e) = failed {
+            ui.label(RichText::new(format!("Could not load popular songs: {e}")).color(TEXT_DIM));
+            if ghost_button(ui, "Try again").clicked() {
+                self.artists_online.remove(&artist.to_lowercase());
+            }
+        } else if online.is_none() {
+            for _ in 0..5 {
+                skeleton_row(ui, time);
+            }
+        } else if popular.is_empty() {
+            ui.label(RichText::new("No songs found on YouTube Music").color(TEXT_DIM));
+        }
+        for (i, r) in popular.iter().enumerate() {
+            self.result_row(ui, r, i, time);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -1754,6 +1964,25 @@ impl App {
             }
         }
     }
+}
+
+/// A section title with a hint and an optional "Show all" link. Returns true
+/// when the link was clicked.
+fn section_more(ui: &mut Ui, title: &str, hint: &str, more: bool) -> bool {
+    let mut clicked = false;
+    ui.horizontal(|ui| {
+        section_title(ui, title);
+        if !hint.is_empty() {
+            ui.label(RichText::new(hint).color(TEXT_FAINT).small());
+        }
+        if more {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let r = ui.add(egui::Label::new(RichText::new("Show all").color(TEXT_DIM).font(font_bold(13.0))).sense(Sense::click()));
+                clicked = r.on_hover_cursor(egui::CursorIcon::PointingHand).clicked();
+            });
+        }
+    });
+    clicked
 }
 
 fn settings_card(ui: &mut Ui, title: &str, add: impl FnOnce(&mut Ui)) {

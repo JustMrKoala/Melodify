@@ -12,6 +12,7 @@ mod paths;
 mod ui;
 mod util;
 mod ytdlp;
+mod ytmusic;
 
 use eframe::egui;
 

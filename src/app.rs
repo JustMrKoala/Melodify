@@ -84,16 +84,53 @@ pub struct Player {
     pub song_started: Instant,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum SearchTab {
+    #[default]
+    All,
+    Songs,
+    Videos,
+    Artists,
+}
+
+/// What a search found: official songs and artists from YouTube Music, and
+/// uploads by anyone (videos) from YouTube.
+#[derive(Default)]
+pub struct SearchOutcome {
+    pub playlist_title: Option<String>,
+    pub songs: Vec<SearchResult>,
+    pub videos: Vec<SearchResult>,
+    pub artists: Vec<crate::ytmusic::Artist>,
+    pub error: Option<String>,
+}
+
+#[derive(Clone)]
+pub enum TopResult {
+    Artist(crate::ytmusic::Artist),
+    Song(SearchResult),
+}
+
 pub struct SearchState {
     pub query: String,
     pub last_query: String,
+    /// uploads from YouTube (or the videos of a pasted playlist)
     pub results: Vec<SearchResult>,
+    /// official songs from YouTube Music
+    pub songs: Vec<SearchResult>,
+    pub artists: Vec<crate::ytmusic::Artist>,
+    pub top: Option<TopResult>,
+    pub tab: SearchTab,
     pub playlist_title: Option<String>,
-    pub best: Option<usize>,
     pub loading: bool,
     pub error: Option<String>,
-    pub rx: Option<Receiver<Result<(Option<String>, Vec<SearchResult>), String>>>,
+    pub rx: Option<Receiver<SearchOutcome>>,
     pub started: Instant,
+}
+
+pub enum ArtistOnline {
+    Loading,
+    Ready(crate::ytmusic::ArtistPage),
+    Failed(String),
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -185,6 +222,10 @@ pub struct App {
     back: Vec<View>,
     fwd: Vec<View>,
     pub search: SearchState,
+    /// artist pages from YouTube Music, by lower case name
+    pub artists_online: HashMap<String, ArtistOnline>,
+    artist_tx: crossbeam_channel::Sender<(String, Result<crate::ytmusic::ArtistPage, String>)>,
+    artist_rx: Receiver<(String, Result<crate::ytmusic::ArtistPage, String>)>,
     pub dl: DownloadManager,
     lyrics_svc: LyricsService,
     pub lyrics: HashMap<String, LyricsState>,
@@ -292,6 +333,7 @@ impl App {
         let volume = if session.volume > 0.0 { session.volume } else { 0.8 };
         engine.send(Cmd::Volume(volume));
 
+        let (artist_tx, artist_rx) = crossbeam_channel::unbounded();
         let mut app = Self {
             dirty: false,
             last_save: Instant::now(),
@@ -324,13 +366,19 @@ impl App {
                 query: String::new(),
                 last_query: String::new(),
                 results: Vec::new(),
+                songs: Vec::new(),
+                artists: Vec::new(),
+                top: None,
+                tab: SearchTab::All,
                 playlist_title: None,
-                best: None,
                 loading: false,
                 error: None,
                 rx: None,
                 started: Instant::now(),
             },
+            artists_online: HashMap::new(),
+            artist_tx,
+            artist_rx,
             dl: DownloadManager::default(),
             lyrics_svc: LyricsService::new(ctx.clone()),
             lyrics: HashMap::new(),
@@ -410,6 +458,11 @@ impl App {
         }
 
         app.backfill_artwork();
+        if app.lib.settings.auto_lyrics {
+            // fetch lyrics of downloaded songs that have none yet, so they work offline
+            let todo = app.lib.songs.values().map(|s| (s.id.clone(), s.title.clone(), s.artist.clone(), s.duration)).collect();
+            lyrics::backfill(todo);
+        }
         app.start_compression();
         if std::env::var_os("MELODIFY_BENCH").is_some() {
             // debug aid for measuring CPU while playing: plays muted
@@ -798,6 +851,10 @@ impl App {
             return;
         }
         let mut sources = Vec::new();
+        // a square album cover beats a cropped video frame
+        if let Some(u) = song.thumbnail_url.as_ref().filter(|u| u.contains("googleusercontent")) {
+            sources.push(artwork::Source::Url(u.clone()));
+        }
         if let Some(v) = &song.video_id {
             sources.push(artwork::Source::VideoId(v.clone()));
         }
@@ -861,6 +918,22 @@ impl App {
         self.compress_rx = Some(rx);
     }
 
+    /// Loads an artist's page from YouTube Music once per session.
+    pub fn ensure_artist_page(&mut self, name: &str) {
+        let key = name.to_lowercase();
+        if matches!(self.artists_online.get(&key), Some(ArtistOnline::Ready(_) | ArtistOnline::Loading)) {
+            return;
+        }
+        self.artists_online.insert(key.clone(), ArtistOnline::Loading);
+        let tx = self.artist_tx.clone();
+        let ctx = self.ctx.clone();
+        let name = name.to_string();
+        std::thread::spawn(move || {
+            let _ = tx.send((key, crate::ytmusic::artist_page(&name)));
+            ctx.request_repaint();
+        });
+    }
+
     pub fn run_search(&mut self, q: String) {
         let q = q.trim().to_string();
         if q.is_empty() {
@@ -885,14 +958,37 @@ impl App {
         let ctx = self.ctx.clone();
         let query = q.clone();
         std::thread::spawn(move || {
-            let res = if ytdlp::looks_like_url(&query) {
-                ytdlp::resolve_url(&bin, &query).map(|(t, r)| (if r.len() > 1 { Some(t) } else { None }, r))
+            let mut out = SearchOutcome::default();
+            if ytdlp::looks_like_url(&query) {
+                match ytdlp::resolve_url(&bin, &query) {
+                    Ok((t, r)) => {
+                        out.playlist_title = (r.len() > 1).then_some(t);
+                        out.videos = r;
+                    }
+                    Err(e) => out.error = Some(e),
+                }
             } else {
-                ytdlp::search(&bin, &query, n).map(|r| (None, r))
-            };
-            let _ = tx.send(res);
+                // the three lookups run side by side
+                let (q1, q2) = (query.clone(), query.clone());
+                let songs = std::thread::spawn(move || crate::ytmusic::search_songs(&q1));
+                let artists = std::thread::spawn(move || crate::ytmusic::search_artists(&q2));
+                let videos = ytdlp::search(&bin, &query, n);
+                let songs = songs.join().unwrap_or_else(|_| Err("search failed".into()));
+                let artists = artists.join().unwrap_or_else(|_| Err("search failed".into()));
+                if let Ok(s) = songs {
+                    out.songs = ytdlp::rank_songs(s, &query);
+                }
+                out.artists = artists.unwrap_or_default();
+                match videos {
+                    Ok(v) => out.videos = v,
+                    Err(e) if out.songs.is_empty() => out.error = Some(e),
+                    Err(_) => {}
+                }
+            }
+            let _ = tx.send(out);
             ctx.request_repaint();
         });
+        self.search.tab = SearchTab::All;
         self.search.rx = Some(rx);
         self.search.loading = true;
         self.search.error = None;
@@ -919,7 +1015,10 @@ impl App {
     }
 
     fn song_from_download(&self, item: &SearchResult, file: PathBuf) -> Song {
-        let (artist, title) = if self.lib.settings.clean_titles {
+        let (artist, title) = if let Some(a) = &item.artist {
+            // official songs already carry the real artist and title
+            (a.clone(), item.title.clone())
+        } else if self.lib.settings.clean_titles {
             util::split_artist_title(&item.title, &item.channel)
         } else {
             (item.channel.clone(), item.title.clone())
@@ -929,12 +1028,12 @@ impl App {
             id: item.id.clone(),
             title,
             artist,
-            album: String::new(),
+            album: item.album.clone().unwrap_or_default(),
             file,
             duration: if item.duration > 0.0 { item.duration } else { tag_dur },
             video_id: Some(item.id.clone()),
             source_title: Some(item.title.clone()),
-            thumbnail_url: Some(item.thumbnail.clone()),
+            thumbnail_url: Some(item.cover.clone().unwrap_or_else(|| item.thumbnail.clone())),
             artwork: None,
             legacy_thumb: None,
             color: None,
@@ -1123,25 +1222,34 @@ impl App {
             if let Ok(res) = rx.try_recv() {
                 self.search.loading = false;
                 self.search.rx = None;
-                match res {
-                    Ok((title, results)) => {
-                        let mut need = 0;
-                        for r in &results {
-                            need |= crate::ui::theme::scripts_in(&r.title) | crate::ui::theme::scripts_in(&r.channel);
-                        }
-                        self.ensure_fonts(need);
-                        self.search.best = if title.is_none() { ytdlp::best_match(&results, &self.search.last_query) } else { None };
-                        self.search.playlist_title = title;
-                        if results.is_empty() {
-                            self.search.error = Some("No results found".into());
-                        }
-                        self.search.results = results;
-                    }
-                    Err(e) => {
-                        self.search.error = Some(e);
-                        self.search.results.clear();
-                    }
+                let mut need = 0;
+                for r in res.songs.iter().chain(&res.videos) {
+                    need |= crate::ui::theme::scripts_in(&r.title) | crate::ui::theme::scripts_in(&r.channel);
                 }
+                for a in &res.artists {
+                    need |= crate::ui::theme::scripts_in(&a.name);
+                }
+                self.ensure_fonts(need);
+                let q = crate::ytmusic::norm(&self.search.last_query);
+                // an artist wins when the search is just their name
+                let artist = res.artists.iter().find(|a| crate::ytmusic::norm(&a.name) == q).cloned();
+                self.search.top = if res.playlist_title.is_some() {
+                    None
+                } else if let Some(a) = artist {
+                    Some(TopResult::Artist(a))
+                } else if let Some(s) = res.songs.first() {
+                    Some(TopResult::Song(s.clone()))
+                } else {
+                    ytdlp::best_match(&res.videos, &self.search.last_query).map(|i| TopResult::Song(res.videos[i].clone()))
+                };
+                self.search.error = res.error;
+                if self.search.error.is_none() && res.songs.is_empty() && res.videos.is_empty() && res.artists.is_empty() {
+                    self.search.error = Some("No results found".into());
+                }
+                self.search.playlist_title = res.playlist_title;
+                self.search.results = res.videos;
+                self.search.songs = res.songs;
+                self.search.artists = res.artists;
             }
         }
 
@@ -1191,6 +1299,22 @@ impl App {
         }
         for (title, err) in failed {
             self.toast(format!("Download failed: {title} ({err})"), ToastKind::Error);
+        }
+
+        // artist pages
+        while let Ok((key, res)) = self.artist_rx.try_recv() {
+            let state = match res {
+                Ok(page) => {
+                    let mut need = crate::ui::theme::scripts_in(&page.artist.name);
+                    for s in &page.songs {
+                        need |= crate::ui::theme::scripts_in(&s.title);
+                    }
+                    self.ensure_fonts(need);
+                    ArtistOnline::Ready(page)
+                }
+                Err(e) => ArtistOnline::Failed(e),
+            };
+            self.artists_online.insert(key, state);
         }
 
         // lyrics
