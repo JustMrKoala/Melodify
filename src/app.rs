@@ -192,6 +192,18 @@ pub struct App {
     art_pending: HashSet<String>,
     discord: Discord,
     media: Option<MediaControls>,
+    pub hwnd: Option<isize>,
+    pub tray: Option<crate::desktop::Tray>,
+    /// set by "Quit" in the tray menu so closing really exits
+    pub quitting: bool,
+    /// cached state of the Windows startup entry
+    pub autostart: bool,
+    /// frames left before a tray start hides the window (see handle_tray)
+    tray_start: u8,
+    /// a second start of Melodify asks this one to show itself
+    show_rx: crossbeam_channel::Receiver<()>,
+    /// the window is hidden in the tray, so frames only run the player
+    pub hidden: bool,
     pub toasts: Vec<Toast>,
     pub modal: Modal,
     pub palette: Option<Palette>,
@@ -252,6 +264,18 @@ impl App {
         // Windows media overlay needs the native window handle
         let hwnd = window_handle(cc);
         let media = if s.media_controls { Some(MediaControls::new(hwnd, ctx.clone())) } else { None };
+        let hwnd_id = hwnd.map(|h| h as isize);
+        crate::desktop::apply_glass(hwnd_id);
+        let tray = if s.tray_icon { crate::desktop::Tray::new(hwnd_id, ctx.clone()) } else { None };
+        // started hidden by autostart: without a tray icon there would be no
+        // way back to the window
+        let tray_start = crate::desktop::started_in_tray() && tray.is_some();
+        if tray_start {
+            // eframe always shows the window after its first frame; keep it
+            // invisible until it has been hidden again
+            crate::desktop::cloak_window(hwnd_id, true);
+        }
+        crate::desktop::refresh_autostart();
 
         let session = lib.session.clone();
         let volume = if session.volume > 0.0 { session.volume } else { 0.8 };
@@ -303,6 +327,13 @@ impl App {
             art_pending: HashSet::new(),
             discord: Discord::new(s.discord_presence),
             media,
+            hwnd: hwnd_id,
+            tray,
+            quitting: false,
+            autostart: crate::desktop::autostart_enabled(),
+            tray_start: if tray_start { 2 } else { 0 },
+            show_rx: crate::desktop::listen_for_show(hwnd_id, ctx.clone()),
+            hidden: tray_start,
             toasts: Vec::new(),
             modal: Modal::None,
             palette: None,
@@ -1196,6 +1227,69 @@ impl App {
                 self.dirty = true;
             }
         }
+    }
+
+    /// Tray menu commands, and closing the window into the tray.
+    pub fn handle_tray(&mut self, ctx: &egui::Context) {
+        use crate::desktop::TrayCmd;
+        let mut cmds: Vec<TrayCmd> = self.tray.as_ref().map(|t| t.rx.try_iter().collect()).unwrap_or_default();
+        if self.show_rx.try_iter().count() > 0 {
+            cmds.push(TrayCmd::Show);
+        }
+        for c in cmds {
+            match c {
+                TrayCmd::Show => self.show_from_tray(ctx),
+                TrayCmd::PlayPause => self.toggle_play(),
+                TrayCmd::Next => self.next(true, 0.0),
+                TrayCmd::Prev => self.prev(),
+                TrayCmd::Quit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+        // tray start: eframe shows the (cloaked) window after frame 1, so it
+        // moves into the tray on frame 2
+        if self.tray_start > 0 {
+            self.tray_start -= 1;
+            if self.tray_start == 0 {
+                crate::desktop::hide_to_tray(self.hwnd);
+            } else {
+                ctx.request_repaint();
+            }
+        }
+        let close = ctx.input(|i| i.viewport().close_requested());
+        if close && !self.quitting && self.tray.is_some() && self.lib.settings.close_to_tray {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            crate::desktop::hide_to_tray(self.hwnd);
+            self.hidden = true;
+            // save now: a hidden app may be ended by a shutdown without warning
+            self.save_now();
+        }
+        let song = self.current_song().map(|s| (s.title.clone(), s.artist.clone()));
+        let playing = self.p.playing;
+        if let Some(t) = self.tray.as_mut() {
+            t.update(song.as_ref().map(|(a, b)| (a.as_str(), b.as_str())), playing);
+        }
+    }
+
+    pub fn set_tray(&mut self, ctx: &egui::Context, on: bool) {
+        if on && self.tray.is_none() {
+            self.tray = crate::desktop::Tray::new(self.hwnd, ctx.clone());
+            if self.tray.is_none() {
+                self.toast("Could not create the tray icon", ToastKind::Error);
+            }
+        } else if !on {
+            // dropping the icon removes it from the notification area
+            self.tray = None;
+        }
+    }
+
+    pub fn show_from_tray(&mut self, ctx: &egui::Context) {
+        self.tray_start = 0;
+        self.hidden = false;
+        crate::desktop::show_window(self.hwnd);
+        ctx.request_repaint();
     }
 
     fn handle_media_events(&mut self) {

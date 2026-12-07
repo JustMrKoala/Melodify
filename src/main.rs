@@ -3,6 +3,7 @@
 mod app;
 mod artwork;
 mod audio;
+mod desktop;
 mod downloads;
 mod integrations;
 mod library;
@@ -21,6 +22,10 @@ fn load_icon() -> Option<egui::IconData> {
 }
 
 fn main() -> eframe::Result<()> {
+    if !desktop::claim_single_instance() {
+        // the running Melodify shows itself instead
+        return Ok(());
+    }
     let _ = paths::paths();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title("Melodify")

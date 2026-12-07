@@ -1,6 +1,6 @@
 [package]
 name = "melodify"
-version = "6.0.0"
+version = "6.1.0"
 edition = "2021"
 description = "Melodify: a fast, polished desktop music player and downloader"
 build = "build.rs"
@@ -28,6 +28,10 @@ crossbeam-channel = "0.5"
 parking_lot = "0.12"
 log = "0.4"
 raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.dependencies]
+tray-icon = "0.28"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_WindowsAndMessaging", "Win32_System_Registry", "Win32_System_Threading", "Win32_Security"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

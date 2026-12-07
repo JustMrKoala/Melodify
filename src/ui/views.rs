@@ -1380,6 +1380,28 @@ impl App {
             changed |= ui.checkbox(&mut self.lib.settings.notify_downloads, "Show a notification when a download finishes").changed();
         });
 
+        settings_card(ui, "Windows", |ui| {
+            let mut auto = self.autostart;
+            if ui.checkbox(&mut auto, "Start Melodify when Windows starts (in the tray, without a window)").changed() {
+                match crate::desktop::set_autostart(auto) {
+                    Ok(()) => self.autostart = auto,
+                    Err(e) => self.toast(e, crate::app::ToastKind::Error),
+                }
+            }
+            let mut tray = self.lib.settings.tray_icon;
+            if ui.checkbox(&mut tray, "Show Melodify in the notification area").changed() {
+                self.lib.settings.tray_icon = tray;
+                self.set_tray(ui.ctx(), tray);
+                changed = true;
+            }
+            ui.add_enabled_ui(self.lib.settings.tray_icon, |ui| {
+                changed |= ui
+                    .checkbox(&mut self.lib.settings.close_to_tray, "Keep playing in the tray when the window is closed")
+                    .changed();
+            });
+            ui.label(RichText::new("Quit for real from the tray icon menu.").small().color(TEXT_FAINT));
+        });
+
         settings_card(ui, "Integrations", |ui| {
             if ui.checkbox(&mut self.lib.settings.discord_presence, "Show what you're listening to on Discord").changed() {
                 self.discord_set(self.lib.settings.discord_presence);

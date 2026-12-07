@@ -24,6 +24,13 @@ impl eframe::App for App {
             }
         }
         self.tick(ctx);
+        self.handle_tray(ctx);
+        if self.hidden {
+            // nobody can see the window: keep the player running, skip the UI
+            let ms = if self.p.playing { 250 } else { 1000 };
+            ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+            return;
+        }
         self.handle_shortcuts(ctx);
         self.handle_file_drop(ctx);
 

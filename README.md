@@ -23,6 +23,8 @@ For search and downloads Melodify needs `yt-dlp` (in your PATH, next to the exe,
 * Queue with "Play next" and "Add to queue", plus autoplay of similar songs
 * Picks up where you left off after a restart
 * Windows media overlay and media keys
+* Lives in the notification area: closing the window keeps the music playing, and Melodify can start with Windows
+* Dark glass (acrylic) title bar on Windows 11
 * Discord "Listening to" status with cover art, progress and a YouTube button
 
 **Library**

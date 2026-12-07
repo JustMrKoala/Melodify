@@ -138,6 +138,10 @@ pub struct Settings {
     pub compact_rows: bool,
     pub notify_downloads: bool,
     pub autoplay: bool,
+    /// show an icon in the notification area
+    pub tray_icon: bool,
+    /// closing the window keeps Melodify running in the tray
+    pub close_to_tray: bool,
 }
 
 impl Default for Settings {
@@ -165,6 +169,8 @@ impl Default for Settings {
             compact_rows: false,
             notify_downloads: true,
             autoplay: true,
+            tray_icon: true,
+            close_to_tray: true,
         }
     }
 }
