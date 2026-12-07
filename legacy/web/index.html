@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Melodify</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <!-- SIDEBAR -->
+    <aside id="sidebar">
+      <div class="logo">
+        <span class="logo-icon">♫</span>
+        <span class="logo-text">Melodify</span>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-item active" data-view="home">
+          <span class="icon">🏠</span>
+          <span>Home</span>
+        </button>
+        <button class="nav-item" data-view="search">
+          <span class="icon">🔍</span>
+          <span>Search</span>
+        </button>
+        <button class="nav-item" data-view="library">
+          <span class="icon">📚</span>
+          <span>Your Library</span>
+        </button>
+      </nav>
+
+      <div class="section-header">
+        <span>PLAYLISTS</span>
+        <button id="create-playlist-btn" class="icon-btn" title="Create playlist">+</button>
+      </div>
+
+      <div id="playlist-list" class="playlist-list">
+        <!-- populated by JS -->
+      </div>
+
+      <div class="sidebar-bottom">
+        <button class="nav-item subtle" id="compress-btn">
+          <span class="icon">🗜</span>
+          <span>Compress Old</span>
+        </button>
+        <button class="nav-item subtle" id="settings-btn">
+          <span class="icon">⚙</span>
+          <span>Settings</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- MAIN CONTENT -->
+    <div id="main">
+      <!-- TOPBAR -->
+      <div id="topbar">
+        <div class="nav-arrows">
+          <button id="back-btn" class="icon-btn">◀</button>
+        </div>
+        <div id="search-container" class="search-container hidden">
+          <div class="search-box">
+            <span class="search-icon">🔍</span>
+            <input id="search-input" type="text" placeholder="What do you want to listen to?" autocomplete="off">
+            <button id="search-btn" class="search-go">Search</button>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <div id="status-pill" class="status-pill hidden"></div>
+        </div>
+      </div>
+
+      <!-- DYNAMIC CONTENT -->
+      <div id="content" class="content">
+        <!-- JS injects views here -->
+      </div>
+    </div>
+
+    <!-- NOW PLAYING MODAL -->
+    <div id="now-playing-modal" class="modal hidden">
+      <div class="modal-backdrop"></div>
+      <div class="modal-content np-content">
+        <button class="modal-close" id="np-close">✕</button>
+
+        <div class="np-layout">
+          <!-- Left: Artwork -->
+          <div class="np-art">
+            <div id="np-artwork" class="artwork-large">
+              <div class="artwork-placeholder">♪</div>
+            </div>
+          </div>
+
+          <!-- Right: Info + Lyrics -->
+          <div class="np-info">
+            <div class="np-meta">
+              <div class="np-label">NOW PLAYING</div>
+              <div id="np-title" class="np-title"></div>
+              <div id="np-artist" class="np-artist"></div>
+            </div>
+
+            <div class="np-tabs">
+              <button class="np-tab active" data-tab="lyrics">Lyrics</button>
+              <button class="np-tab" data-tab="info">Info</button>
+            </div>
+
+            <div id="np-lyrics" class="np-lyrics"></div>
+            <div id="np-info-panel" class="np-info-panel hidden"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- BOTTOM PLAYER BAR -->
+    <div id="player-bar">
+      <div class="player-left">
+        <div id="pb-art" class="pb-art">
+          <div class="pb-art-placeholder">♪</div>
+        </div>
+        <div class="pb-meta">
+          <div id="pb-title" class="pb-title">Not playing</div>
+          <div id="pb-artist" class="pb-artist"></div>
+        </div>
+        <button id="pb-like" class="icon-btn heart" title="Like">♡</button>
+      </div>
+
+      <div class="player-center">
+        <div class="controls">
+          <button id="shuffle-btn" class="ctrl-btn" title="Shuffle">⇄</button>
+          <button id="prev-btn" class="ctrl-btn" title="Previous">⏮</button>
+          <button id="play-btn" class="ctrl-btn play" title="Play/Pause">▶</button>
+          <button id="next-btn" class="ctrl-btn" title="Next">⏭</button>
+          <button id="repeat-btn" class="ctrl-btn" title="Repeat">↺</button>
+        </div>
+
+        <div class="progress-wrap">
+          <span id="time-current" class="time">0:00</span>
+          <div id="progress-container" class="progress-container">
+            <div id="progress-bar" class="progress-bar">
+              <div id="progress-fill" class="progress-fill"></div>
+              <div id="progress-thumb" class="progress-thumb"></div>
+            </div>
+          </div>
+          <span id="time-total" class="time">0:00</span>
+        </div>
+      </div>
+
+      <div class="player-right">
+        <button id="np-open-btn" class="ctrl-btn" title="Open now playing">⤢</button>
+        
+        <div class="volume-wrap">
+          <span class="vol-icon">🔊</span>
+          <input id="volume-slider" type="range" min="0" max="100" value="75">
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast container -->
+  <div id="toast-container"></div>
+
+  <script src="app.js"></script>
+</body>
+</html>

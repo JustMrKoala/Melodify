@@ -1,0 +1,42 @@
+[package]
+name = "melodify"
+version = "6.0.0"
+edition = "2021"
+description = "Melodify: a fast, polished desktop music player and downloader"
+build = "build.rs"
+
+[dependencies]
+eframe = { version = "0.31", features = ["persistence"] }
+egui_extras = { version = "0.31", features = ["all_loaders"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "ico"] }
+rodio = { version = "0.20", default-features = false }
+symphonia = { version = "0.5.5", features = ["all"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", features = ["serde"] }
+ureq = { version = "2", features = ["json"] }
+urlencoding = "2"
+dirs = "5"
+rfd = "0.15"
+open = "5"
+rand = "0.8"
+rustfft = "6"
+lofty = "0.22"
+discord-rich-presence = "1.1"
+souvlaki = "0.8"
+crossbeam-channel = "0.5"
+parking_lot = "0.12"
+log = "0.4"
+raw-window-handle = "0.6"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2

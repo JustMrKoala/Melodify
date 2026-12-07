@@ -1,101 +1,98 @@
-# Melodify
+<p align="center">
+  <img src="assets/logo.png" width="128" alt="Melodify logo">
+</p>
 
-A Spotify-inspired offline music player for Windows, macOS and Linux. Search for any song, download it as an MP3, and play it locally without a subscription or internet connection after the initial download.
+<h1 align="center">Melodify</h1>
 
----
+<p align="center">A fast, polished desktop music player and downloader for Windows, written in Rust.</p>
 
-## What it does
+Search YouTube or paste a link, download the audio, and play your library offline with gapless crossfade, an equalizer, synced lyrics, a live visualizer and Discord status. Version 6 is a complete rewrite in Rust (egui, Symphonia and rodio). The old Python version is kept in `legacy/` for reference.
 
-Melodify lets you build a personal music library by searching YouTube, downloading audio, and playing everything back through a clean dark-themed desktop interface. It remembers what you have listened to, organises songs into playlists, and takes care of storage automatically over time.
+## Download
 
-### Core features
+Grab `Melodify.exe` from the [latest release](https://github.com/JustMrKoala/Melodify/releases/latest). It is a single portable file.
 
-**Search and download**
-Type any song name or artist into the search bar. Results come back from YouTube via yt-dlp. Hit the download button on any result and the audio is saved to your computer as an MP3. A progress bar inside the card shows download and conversion status in real time. Once the download finishes the button turns into a play button instantly, no refresh needed.
+For search and downloads Melodify needs `yt-dlp` (in your PATH, next to the exe, or set in Settings). `ffmpeg` is optional and lets downloads be converted to M4A or MP3. Both can be installed with `winget install yt-dlp` and `winget install ffmpeg`.
+
+## Features
 
 **Playback**
-Songs play through pygame, which handles audio directly without needing any external media player. The bottom player bar shows the current song title and artist, a draggable seek bar you can click or drag to jump to any position, a time counter, and a volume slider. Pause, resume, skip forward, skip back, shuffle and repeat are all available.
+* Gapless crossfade (0 to 12 s) and a soft fade on pause and resume
+* 5 band equalizer with presets (Bass boost, Vocal, Lo-fi, ...)
+* Playback speed, shuffle, repeat (all or one) and a sleep timer (minutes or end of song)
+* Queue with "Play next" and "Add to queue", plus autoplay of similar songs
+* Picks up where you left off after a restart
+* Windows media overlay and media keys
+* Discord "Listening to" status with cover art, progress and a YouTube button
 
-**Playlists**
-Every downloaded song is added to the Default playlist automatically. You can create as many custom playlists as you want using the sidebar. Songs can be added to multiple playlists at once through the inline dropdown that appears when you click the add button on a song card. A dedicated Liked Songs playlist is always available for quick access to favourites.
+**Library**
+* Home page with shortcuts, "Jump back in", top songs, your artists and discovery
+* Library with filter, sorting and smart filters (most played, never played, local, ...)
+* Playlists with mosaic covers, drag to reorder, drag songs onto the sidebar, M3U export and suggestions
+* Artist pages, history per day, and stats with charts and fun facts
+* Import local files by dragging them in or from the menu (MP3, M4A, FLAC, WAV, OGG)
+* Titles are cleaned up ("Official Video" removed, artist and title split) and can be edited
 
-**Library management**
-The Library view shows all downloaded songs with total storage used and a count of compressed files. Each song card has a delete button that removes the file from disk and cleans it out of all playlists. On startup the app checks that every file in the library still exists on disk and quietly removes any entries whose files are missing, so the library never shows ghost songs you cannot play.
+**Search and downloads**
+* YouTube search with a "Top result", or paste a link to a video or a whole playlist
+* Download queue with parallel downloads, progress, speed, cancel and retry
+* Update yt-dlp from inside the app
 
-**Auto-compression**
-Songs that have not been played in a configurable number of days (default 30) are automatically compressed from 192kbps stereo down to 64kbps mono, saving roughly 70 percent of disk space. Compression runs in the background and a badge on the card shows when a file has been compressed. You can also trigger compression manually from the sidebar.
+**Lyrics and visuals**
+* Synced lyrics (lrclib.net) that scroll along; click a line to jump there
+* Per song offset, and paste your own lyrics (LRC works too)
+* Now Playing screen tinted by the cover, with a live spectrum visualizer
+* Mini player that stays on top
+* Command palette (Ctrl + K), accent colours, interface scale and compact rows
 
-**Accent colour customisation**
-Open Settings and go to the Appearance tab to change the accent colour used throughout the app. Ten preset swatches are available (Spotify Green, Electric Blue, Neon Pink, Tangerine, Purple, Amber, Cyan, Red, Emerald, Cherry) or you can type any hex code. The logo, player controls, seek bar, buttons and highlights all update immediately. The chosen colour is saved and restored on next launch.
+## Keyboard shortcuts
 
-**Autoplay and shuffle**
-When you play a song from the Library or from a playlist the entire list becomes the autoplay context. The skip buttons navigate through that list in order. Shuffle mode randomises the order and cycles through all songs before repeating. Repeat mode loops the current song. Playlists have Play All and Shuffle buttons in the header for one-click playback.
-
-**Recommendations**
-The home screen shows recently played songs and suggests artists to search for based on your most-played music.
-
----
-
-## Requirements
-
-Install the Python dependencies before running:
-
-```
-pip install customtkinter yt-dlp Pillow requests pygame pytubefix
-```
-
-ffmpeg is optional but recommended for better audio quality and compression. If it is not installed the app will offer to install it automatically using Scoop (Windows), Homebrew (macOS) or apt/snap (Linux).
-
----
-
-## Running from source
-
-```
-python melodify.py
-```
-
----
-
-## Packaging with PyInstaller
-
-Melodify can be packaged into a standalone executable using PyInstaller so users do not need Python installed:
-
-```
-pip install pyinstaller
-pyinstaller --onefile --windowed melodify.py
-```
-
-The resulting executable will be in the `dist` folder.
-
-### Antivirus false positives
-
-**If you download a pre-built Melodify executable, your antivirus may flag it as suspicious or malicious. This is a known false positive.**
-
-PyInstaller works by bundling the Python interpreter, all dependencies and the application code into a single executable file. Many antivirus engines flag this packaging method because the same technique is used by some malware. The executable itself contains nothing harmful.
-
-If you are concerned, the safest option is to run Melodify directly from the source file (`melodify.py`) using your own Python installation rather than using a pre-built binary. The full source code is available and can be reviewed before running.
-
-You can verify a downloaded executable by checking its hash against the one published by the author, or by scanning it on [VirusTotal](https://www.virustotal.com) and reading the individual engine results. Detections from heuristic engines with names like "Trojan.Generic" or "Suspicious.Cloud" in the context of a PyInstaller binary are almost always false positives.
-
----
-
-## Data storage
-
-All app data is stored in a folder called `.melodify` in your home directory:
-
-- `music/` contains downloaded MP3 files
-- `thumbnails/` contains cached album art
-- `tmp/` is used temporarily during downloads
-- `data.json` stores song metadata, playlists, play history and settings
-
-To fully uninstall Melodify, delete the `.melodify` folder and remove the script.
-
----
-
-## Settings
-
-| Setting | Description |
+| Key | Action |
 |---|---|
-| Download folder | Where MP3 files are saved (default: `~/.melodify/music`) |
-| Compress after (days) | How many days without playback before a song is compressed |
-| Accent colour | The highlight colour used throughout the interface |
+| Space | Play / pause |
+| Ctrl + Left / Right | Previous / next |
+| Left / Right | Seek 5 s (Shift: 30 s) |
+| Up / Down | Volume |
+| M, S, R, L, Q, N | Mute, shuffle, repeat, like, queue, Now Playing |
+| Ctrl + K / Ctrl + F / Ctrl + M | Palette, search, mini player |
+| ? | All shortcuts |
+
+## Data
+
+Everything lives in `%USERPROFILE%\.melodify`:
+
+* `library.json`: library, playlists, history, settings and session
+* `music\`, `artwork\` (square covers), `lyrics\` (cache)
+
+On first start the `data.json` of the Python version is imported automatically. That file itself is never changed.
+
+## Building
+
+```powershell
+cargo run --release
+```
+
+Or build a standalone exe with an icon into `dist\Melodify.exe`:
+
+```powershell
+.\build.ps1
+```
+
+The logo and icon are generated by `python tools/brand.py` (needs Pillow and NumPy).
+
+## Tests
+
+```powershell
+cargo test
+```
+
+Extra tests that use your real library, sound card, Discord or the internet: `cargo test -- --ignored --nocapture`. Among them, `decodes_library` decodes and seeks every file in your music folder, and `discord_probe` shows a test status on Discord for 10 seconds.
+
+Performance helpers (environment variables):
+
+* `MELODIFY_BENCH=1`: plays muted on start, handy for measuring CPU while playing
+* `MELODIFY_REPAINT_LOG=path\to\file.log`: logs why egui redrew each frame
+
+## License
+
+See [LICENSE](LICENSE).

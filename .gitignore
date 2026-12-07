@@ -1,0 +1,6 @@
+/target
+/legacy/.venv
+/legacy/build
+/legacy/__pycache__
+/dist
+/legacy/.idea
