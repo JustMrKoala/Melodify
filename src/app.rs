@@ -269,6 +269,17 @@ impl App {
         let tray = if s.tray_icon { crate::desktop::Tray::new(hwnd_id, ctx.clone()) } else { None };
         // started hidden by autostart: without a tray icon there would be no
         // way back to the window
+        // put the window back where it was
+        if let Some([x, y, w, h]) = s.window_rect {
+            let sane = w >= 600.0 && h >= 400.0 && x > -5000.0 && y > -5000.0 && x < 20000.0 && y < 20000.0;
+            if sane {
+                ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(x, y)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(w, h)));
+            }
+        }
+        if s.window_maximized {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
         let tray_start = crate::desktop::started_in_tray() && tray.is_some();
         if tray_start {
             // eframe always shows the window after its first frame; keep it
@@ -970,7 +981,16 @@ impl App {
         if !self.p.loaded {
             return None;
         }
+        let lyric = match self.lyrics.get(&s.id) {
+            Some(LyricsState::Found(l)) => l
+                .line_at(self.p.position - s.lyrics_offset + 0.15)
+                .and_then(|i| l.synced.get(i))
+                .map(|(_, line)| line.trim().to_string())
+                .filter(|line| !line.is_empty()),
+            _ => None,
+        };
         Some(NowPlaying {
+            lyric,
             title: s.title.clone(),
             artist: s.artist.clone(),
             image_url: s.video_id.as_ref().map(|v| format!("https://i.ytimg.com/vi/{v}/hqdefault.jpg")),
@@ -1273,6 +1293,32 @@ impl App {
         }
     }
 
+    /// Remembers the window position and size, but only while the window is
+    /// shown normally (a minimized window reports a bogus spot far off screen).
+    pub fn track_window(&mut self, ctx: &egui::Context) {
+        if self.hidden || self.tray_start > 0 || self.mini.is_some() {
+            return;
+        }
+        let vp = ctx.input(|i| i.viewport().clone());
+        if vp.minimized == Some(true) {
+            return;
+        }
+        let maximized = vp.maximized == Some(true);
+        let s = &mut self.lib.settings;
+        if s.window_maximized != maximized {
+            s.window_maximized = maximized;
+        }
+        if maximized {
+            return;
+        }
+        if let (Some(outer), Some(inner)) = (vp.outer_rect, vp.inner_rect) {
+            let r = [outer.min.x, outer.min.y, inner.width(), inner.height()];
+            if r[2] >= 600.0 && r[3] >= 400.0 && r[0] > -5000.0 && r[1] > -5000.0 && s.window_rect != Some(r) {
+                s.window_rect = Some(r);
+            }
+        }
+    }
+
     pub fn set_tray(&mut self, ctx: &egui::Context, on: bool) {
         if on && self.tray.is_none() {
             self.tray = crate::desktop::Tray::new(self.hwnd, ctx.clone());
@@ -1282,6 +1328,15 @@ impl App {
         } else if !on {
             // dropping the icon removes it from the notification area
             self.tray = None;
+        }
+    }
+
+    /// Opens Now Playing, or goes back to where you were when it is open.
+    pub fn toggle_now_playing(&mut self) {
+        if self.view == View::NowPlaying {
+            self.go_back();
+        } else {
+            self.navigate(View::NowPlaying);
         }
     }
 

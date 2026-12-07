@@ -5,7 +5,8 @@ use crate::app::{Action, SongDrag, View};
 use crate::library::{Library, Song};
 use crate::util::fmt_time;
 use eframe::egui::{
-    self, pos2, vec2, Align2, Color32, CornerRadius, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind, Ui,
+    self, pos2, vec2, Align2, Color32, CornerRadius, FontId, Mesh, Pos2, Rect, Response, Sense, Shape, Stroke, StrokeKind,
+    Ui,
 };
 
 // ---------------------------------------------------------------------------
@@ -146,59 +147,220 @@ pub enum Icon {
     Prev,
     Heart,
     HeartOutline,
+    Shuffle,
+    Repeat,
+    RepeatOne,
+    Lyrics,
+    Queue,
+    Moon,
+    MiniPlayer,
+    /// speaker with 0 to 3 waves; 0 shows the muted cross
+    Volume(u8),
+}
+
+/// Maps a point on a 24 by 24 icon grid (centre 12, 12) to the screen.
+fn grid(c: Pos2, s: f32) -> impl Fn(f32, f32) -> Pos2 {
+    move |x, y| pos2(c.x + (x - 12.0) * s / 24.0, c.y + (y - 12.0) * s / 24.0)
+}
+
+fn arc(g: &impl Fn(f32, f32) -> Pos2, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, n: usize) -> Vec<Pos2> {
+    (0..=n)
+        .map(|i| {
+            let a = (a0 + (a1 - a0) * i as f32 / n as f32).to_radians();
+            g(cx + r * a.cos(), cy + r * a.sin())
+        })
+        .collect()
+}
+
+fn cubic(out: &mut Vec<Pos2>, p0: (f32, f32), p1: (f32, f32), p2: (f32, f32), p3: (f32, f32)) {
+    for i in 1..=10 {
+        let t = i as f32 / 10.0;
+        let u = 1.0 - t;
+        let x = u * u * u * p0.0 + 3.0 * u * u * t * p1.0 + 3.0 * u * t * t * p2.0 + t * t * t * p3.0;
+        let y = u * u * u * p0.1 + 3.0 * u * u * t * p1.1 + 3.0 * u * t * t * p2.1 + t * t * t * p3.1;
+        out.push(pos2(x, y));
+    }
+}
+
+/// Heart outline on the 24 grid (rounded lobes, soft point).
+fn heart_points() -> Vec<Pos2> {
+    let mut v = vec![pos2(12.0, 20.6)];
+    cubic(&mut v, (12.0, 20.6), (6.0, 16.2), (2.6, 13.0), (2.6, 8.9));
+    cubic(&mut v, (2.6, 8.9), (2.6, 5.9), (4.9, 3.7), (7.7, 3.7));
+    cubic(&mut v, (7.7, 3.7), (9.5, 3.7), (11.1, 4.7), (12.0, 6.2));
+    cubic(&mut v, (12.0, 6.2), (12.9, 4.7), (14.5, 3.7), (16.3, 3.7));
+    cubic(&mut v, (16.3, 3.7), (19.1, 3.7), (21.4, 5.9), (21.4, 8.9));
+    cubic(&mut v, (21.4, 8.9), (21.4, 13.0), (18.0, 16.2), (12.0, 20.6));
+    v.pop(); // the last point repeats the first
+    v
 }
 
 pub fn paint_icon(p: &egui::Painter, icon: Icon, c: Pos2, s: f32, color: Color32) {
+    let g = grid(c, s);
+    // line icons share one stroke weight, like a single icon family
+    let stroke = Stroke::new((s / 24.0 * 1.9).max(1.2), color);
+    let line = |pts: Vec<Pos2>| p.add(Shape::line(pts, stroke));
     match icon {
         Icon::Play => {
             let h = s * 0.5;
             let pts = vec![pos2(c.x - h * 0.62, c.y - h), pos2(c.x + h * 0.95, c.y), pos2(c.x - h * 0.62, c.y + h)];
-            p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+            p.add(Shape::convex_polygon(pts.clone(), color, Stroke::NONE));
+            // soften the sharp corners a little
+            p.add(Shape::closed_line(pts, Stroke::new(s * 0.06, color)));
         }
         Icon::Pause => {
             let w = s * 0.22;
             let h = s * 0.5;
-            let gap = s * 0.14;
-            p.rect_filled(Rect::from_min_max(pos2(c.x - gap - w, c.y - h), pos2(c.x - gap, c.y + h)), 1.5, color);
-            p.rect_filled(Rect::from_min_max(pos2(c.x + gap, c.y - h), pos2(c.x + gap + w, c.y + h)), 1.5, color);
+            let gap = s * 0.12;
+            let r = (w * 0.35) as u8;
+            p.rect_filled(Rect::from_min_max(pos2(c.x - gap - w, c.y - h), pos2(c.x - gap, c.y + h)), r, color);
+            p.rect_filled(Rect::from_min_max(pos2(c.x + gap, c.y - h), pos2(c.x + gap + w, c.y + h)), r, color);
         }
         Icon::Next | Icon::Prev => {
             let dir = if icon == Icon::Next { 1.0 } else { -1.0 };
-            let h = s * 0.42;
+            let h = s * 0.4;
             let pts = vec![
                 pos2(c.x - dir * h * 0.8, c.y - h),
-                pos2(c.x + dir * h * 0.6, c.y),
+                pos2(c.x + dir * h * 0.55, c.y),
                 pos2(c.x - dir * h * 0.8, c.y + h),
             ];
             let pts = if dir < 0.0 { vec![pts[0], pts[2], pts[1]] } else { pts };
-            p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
-            let bx = c.x + dir * h * 0.75;
-            p.rect_filled(Rect::from_center_size(pos2(bx, c.y), vec2(s * 0.13, h * 2.0)), 1.0, color);
+            p.add(Shape::convex_polygon(pts.clone(), color, Stroke::NONE));
+            p.add(Shape::closed_line(pts, Stroke::new(s * 0.06, color)));
+            let bx = c.x + dir * h * 0.78;
+            p.rect_filled(Rect::from_center_size(pos2(bx, c.y), vec2(s * 0.14, h * 2.0)), s * 0.07, color);
         }
         Icon::Heart | Icon::HeartOutline => {
-            let r = s * 0.5;
-            let n = 40;
-            let pts: Vec<Pos2> = (0..n)
-                .map(|i| {
-                    let t = i as f32 / n as f32 * std::f32::consts::TAU;
-                    let x = 16.0 * t.sin().powi(3);
-                    let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
-                    pos2(c.x + x / 17.0 * r, c.y - y / 17.0 * r + r * 0.08)
-                })
-                .collect();
+            let pts: Vec<Pos2> = heart_points().into_iter().map(|q| g(q.x, q.y)).collect();
             if icon == Icon::Heart {
-                // the heart outline is concave; fan triangulate from the centre
+                // concave shape: fan from a point that sees the whole outline
                 let mut mesh = Mesh::default();
-                mesh.colored_vertex(pos2(c.x, c.y + r * 0.1), color);
+                mesh.colored_vertex(g(12.0, 11.5), color);
                 for pt in &pts {
                     mesh.colored_vertex(*pt, color);
                 }
-                for i in 0..n as u32 {
-                    mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n as u32);
+                let n = pts.len() as u32;
+                for i in 0..n {
+                    mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
                 }
                 p.add(Shape::mesh(mesh));
+                // anti aliased edge
+                p.add(Shape::closed_line(pts, Stroke::new(1.0_f32, color)));
             } else {
-                p.add(Shape::closed_line(pts, Stroke::new(1.6_f32, color)));
+                p.add(Shape::closed_line(pts, stroke));
+            }
+        }
+        Icon::Shuffle => {
+            let mut a = vec![g(3.0, 17.0), g(5.5, 17.0)];
+            let mut b = vec![g(3.0, 7.0), g(5.5, 7.0)];
+            let mut top: Vec<Pos2> = Vec::new();
+            cubic(&mut top, (5.5, 17.0), (10.5, 17.0), (11.5, 7.0), (16.5, 7.0));
+            a.extend(top.into_iter().map(|q| g(q.x, q.y)));
+            a.push(g(20.5, 7.0));
+            let mut bot: Vec<Pos2> = Vec::new();
+            cubic(&mut bot, (5.5, 7.0), (10.5, 7.0), (11.5, 17.0), (16.5, 17.0));
+            b.extend(bot.into_iter().map(|q| g(q.x, q.y)));
+            b.push(g(20.5, 17.0));
+            line(a);
+            line(b);
+            line(vec![g(17.5, 4.0), g(20.5, 7.0), g(17.5, 10.0)]);
+            line(vec![g(17.5, 14.0), g(20.5, 17.0), g(17.5, 20.0)]);
+        }
+        Icon::Repeat | Icon::RepeatOne => {
+            // a rounded loop with an arrow on each side
+            let mut top = vec![g(4.0, 12.0), g(4.0, 10.5)];
+            top.extend(arc(&g, 7.5, 10.5, 3.5, 180.0, 270.0, 8));
+            top.push(g(20.0, 7.0));
+            line(top);
+            line(vec![g(17.0, 4.0), g(20.0, 7.0), g(17.0, 10.0)]);
+            let mut bot = vec![g(20.0, 12.0), g(20.0, 13.5)];
+            bot.extend(arc(&g, 16.5, 13.5, 3.5, 0.0, 90.0, 8));
+            bot.push(g(4.0, 17.0));
+            line(bot);
+            line(vec![g(7.0, 14.0), g(4.0, 17.0), g(7.0, 20.0)]);
+            if icon == Icon::RepeatOne {
+                p.text(g(12.0, 12.2), Align2::CENTER_CENTER, "1", FontId::new(s * 0.36, super::theme::bold()), color);
+            }
+        }
+        Icon::Lyrics => {
+            // microphone: capsule, cradle and stand
+            p.add(Shape::rect_stroke(
+                Rect::from_min_max(g(9.0, 2.5), g(15.0, 13.5)),
+                CornerRadius::same((s / 24.0 * 3.0) as u8),
+                stroke,
+                StrokeKind::Middle,
+            ));
+            let mut cradle = vec![g(18.5, 10.0)];
+            cradle.extend(arc(&g, 12.0, 11.0, 6.5, 0.0, 180.0, 16));
+            cradle.push(g(5.5, 10.0));
+            line(cradle);
+            line(vec![g(12.0, 17.5), g(12.0, 21.5)]);
+        }
+        Icon::Queue => {
+            line(vec![g(3.0, 6.0), g(15.0, 6.0)]);
+            line(vec![g(3.0, 12.0), g(12.0, 12.0)]);
+            line(vec![g(3.0, 18.0), g(11.0, 18.0)]);
+            // note
+            p.add(Shape::circle_stroke(g(17.5, 17.5), s / 24.0 * 2.6, stroke));
+            line(vec![g(20.1, 17.5), g(20.1, 7.0), g(22.0, 7.8)]);
+        }
+        Icon::Moon => {
+            // crescent: a big circle with a smaller one cut out of its corner
+            let (x1, y1, r1) = (11.5f32, 12.5f32, 8.5f32);
+            let (x2, y2, r2) = (17.5f32, 6.5f32, 6.5f32);
+            let d = ((x2 - x1).powi(2) + (y2 - y1).powi(2)).sqrt();
+            let (ux, uy) = ((x2 - x1) / d, (y2 - y1) / d);
+            let a = (r1 * r1 - r2 * r2 + d * d) / (2.0 * d);
+            let h = (r1 * r1 - a * a).max(0.0).sqrt();
+            let (mx, my) = (x1 + a * ux, y1 + a * uy);
+            let pp = (mx - h * uy, my + h * ux);
+            let qq = (mx + h * uy, my - h * ux);
+            let ang = |cx: f32, cy: f32, q: (f32, f32)| (q.1 - cy).atan2(q.0 - cx).to_degrees();
+            let norm = |x: f32| x.rem_euclid(360.0);
+            // sweep from a0 to a1 (counter clockwise) unless that passes `avoid`
+            let sweep = |a0: f32, a1: f32, avoid: f32| {
+                let ccw = norm(a1 - a0);
+                if norm(avoid - a0) < ccw { a0 - (360.0 - ccw) } else { a0 + ccw }
+            };
+            let toward_c2 = uy.atan2(ux).to_degrees();
+            let toward_c1 = (-uy).atan2(-ux).to_degrees();
+            let o0 = ang(x1, y1, pp);
+            let o1 = sweep(o0, ang(x1, y1, qq), toward_c2);
+            let mut pts = arc(&g, x1, y1, r1, o0, o1, 48);
+            // inner edge: the cut-out circle from Q back to P, facing the big circle
+            let i0 = ang(x2, y2, qq);
+            let ip = ang(x2, y2, pp);
+            let ccw = norm(ip - i0);
+            let i1 = if norm(toward_c1 - i0) < ccw { i0 + ccw } else { i0 - (360.0 - ccw) };
+            let mut inner = arc(&g, x2, y2, r2, i0, i1, 32);
+            inner.pop();
+            pts.extend(inner.into_iter().skip(1));
+            p.add(Shape::closed_line(pts, stroke));
+        }
+        Icon::MiniPlayer => {
+            p.add(Shape::rect_stroke(
+                Rect::from_min_max(g(2.5, 4.5), g(21.5, 19.5)),
+                CornerRadius::same((s / 24.0 * 2.5) as u8),
+                stroke,
+                StrokeKind::Middle,
+            ));
+            p.rect_filled(Rect::from_min_max(g(12.0, 11.5), g(18.5, 16.5)), CornerRadius::same((s / 24.0 * 1.2) as u8), color);
+        }
+        Icon::Volume(level) => {
+            let speaker = vec![g(3.0, 9.0), g(7.0, 9.0), g(11.5, 4.8), g(11.5, 19.2), g(7.0, 15.0), g(3.0, 15.0)];
+            p.add(Shape::closed_line(speaker, stroke));
+            if level == 0 {
+                line(vec![g(16.0, 9.5), g(21.0, 14.5)]);
+                line(vec![g(21.0, 9.5), g(16.0, 14.5)]);
+            }
+            if level >= 1 {
+                line(arc(&g, 12.5, 12.0, 3.8, -50.0, 50.0, 10));
+            }
+            if level >= 2 {
+                line(arc(&g, 12.5, 12.0, 7.0, -52.0, 52.0, 14));
+            }
+            if level >= 3 {
+                line(arc(&g, 12.5, 12.0, 10.2, -54.0, 54.0, 18));
             }
         }
     }
@@ -208,10 +370,38 @@ pub fn paint_icon(p: &egui::Painter, icon: Icon, c: Pos2, s: f32, color: Color32
 pub fn icon_btn(ui: &mut Ui, icon: Icon, size: f32, color: Color32, tooltip: &str) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if ui.is_rect_visible(rect) {
-        let hovered = resp.hovered();
-        let c = if hovered { TEXT } else { color };
-        let scale = if resp.is_pointer_button_down_on() { 0.92 } else { 1.0 };
+        let t = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
+        let c = theme::lerp_color(color, TEXT, t);
+        let scale = if resp.is_pointer_button_down_on() { 0.9 } else { 1.0 + t * 0.04 };
         paint_icon(ui.painter(), icon, rect.center(), size * 0.62 * scale, c);
+    }
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if tooltip.is_empty() {
+        resp
+    } else {
+        resp.on_hover_text(tooltip)
+    }
+}
+
+/// Line icon button for the player bar: a soft round highlight fades in on
+/// hover, and an active toggle shows in the accent colour with a dot.
+pub fn tool_btn(ui: &mut Ui, icon: Icon, size: f32, active: bool, accent: Color32, tooltip: &str) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
+    if ui.is_rect_visible(rect) {
+        let t = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.14);
+        let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), active, 0.18);
+        let p = ui.painter();
+        if t > 0.0 {
+            p.circle_filled(rect.center(), size * 0.5, with_alpha(Color32::WHITE, 0.08 * t));
+        }
+        let idle = theme::lerp_color(TEXT_DIM, TEXT, t);
+        let color = theme::lerp_color(idle, accent, on);
+        let press = if resp.is_pointer_button_down_on() { 0.9 } else { 1.0 };
+        let dy = if active { -1.5 * on } else { 0.0 };
+        paint_icon(p, icon, rect.center() + vec2(0.0, dy), size * 0.56 * press, color);
+        if on > 0.0 {
+            p.circle_filled(pos2(rect.center().x, rect.bottom() - 2.5), 2.0 * on, with_alpha(accent, on));
+        }
     }
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if tooltip.is_empty() {
@@ -265,16 +455,24 @@ pub fn play_button(ui: &mut Ui, size: f32, playing: bool, fill: Color32) -> Resp
 pub fn heart(ui: &mut Ui, liked: bool, size: f32, tooltip: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), Sense::click());
     if ui.is_rect_visible(rect) {
-        let t = ui.ctx().animate_bool_with_time(resp.id.with("pop"), liked, 0.25);
-        let pop = 1.0 + (t * std::f32::consts::PI).sin() * 0.25;
-        let color = if liked {
-            LIKED
-        } else if resp.hovered() {
-            TEXT
+        let t = ui.ctx().animate_bool_with_time(resp.id.with("pop"), liked, 0.3);
+        let h = ui.ctx().animate_bool_with_time(resp.id.with("h"), resp.hovered(), 0.12);
+        // a quick bounce while the like animates in
+        let pop = 1.0 + (t * std::f32::consts::PI).sin() * 0.22 * if liked { 1.0 } else { 0.4 };
+        let press = if resp.is_pointer_button_down_on() { 0.88 } else { 1.0 + h * 0.06 };
+        let p = ui.painter();
+        let c = rect.center();
+        if liked && t < 1.0 {
+            // ring burst when a song gets liked
+            p.circle_stroke(c, size * (0.3 + 0.35 * t), Stroke::new(2.0 * (1.0 - t), with_alpha(LIKED, 1.0 - t)));
+        }
+        let s = size * 0.66 * pop * press;
+        if liked {
+            p.circle_filled(c, size * 0.42, with_alpha(LIKED, 0.12 * h));
+            paint_icon(p, Icon::Heart, c, s, LIKED);
         } else {
-            TEXT_DIM
-        };
-        paint_icon(ui.painter(), if liked { Icon::Heart } else { Icon::HeartOutline }, rect.center(), size * 0.6 * pop, color);
+            paint_icon(p, Icon::HeartOutline, c, s, theme::lerp_color(TEXT_DIM, TEXT, h));
+        }
     }
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     if tooltip {
@@ -478,7 +676,9 @@ pub fn song_row(
         return;
     }
     let is_current = rc.current == Some(song.id.as_str());
-    let hovered = resp.hovered() || resp.context_menu_opened();
+    // contains_pointer: the play, heart and menu buttons sit on top of the
+    // row, and hovering them must not count as leaving the row
+    let hovered = resp.contains_pointer() || resp.context_menu_opened();
     let painter = ui.painter().clone();
 
     // drag to playlists / reorder

@@ -142,6 +142,9 @@ pub struct Settings {
     pub tray_icon: bool,
     /// closing the window keeps Melodify running in the tray
     pub close_to_tray: bool,
+    /// last normal window position and size in points: x, y, width, height
+    pub window_rect: Option<[f32; 4]>,
+    pub window_maximized: bool,
 }
 
 impl Default for Settings {
@@ -171,6 +174,8 @@ impl Default for Settings {
             autoplay: true,
             tray_icon: true,
             close_to_tray: true,
+            window_rect: None,
+            window_maximized: false,
         }
     }
 }

@@ -38,7 +38,9 @@ fn main() -> eframe::Result<()> {
     }
     let options = eframe::NativeOptions {
         viewport,
-        persist_window: true,
+        // Melodify remembers the window itself (see App::track_window):
+        // eframe also saved it while minimized, which reopened it tiny
+        persist_window: false,
         centered: true,
         ..Default::default()
     };

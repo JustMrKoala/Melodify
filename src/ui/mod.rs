@@ -25,6 +25,7 @@ impl eframe::App for App {
         }
         self.tick(ctx);
         self.handle_tray(ctx);
+        self.track_window(ctx);
         if self.hidden {
             // nobody can see the window: keep the player running, skip the UI
             let ms = if self.p.playing { 250 } else { 1000 };
@@ -507,9 +508,10 @@ impl App {
         // left: song info
         ui.scope_builder(UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)), |ui| {
             if let Some(s) = &song {
-                let r = art(ui, Some(s), 58.0, 6.0).on_hover_text("Open Now Playing");
+                let np_open = self.view == View::NowPlaying;
+                let r = art(ui, Some(s), 58.0, 6.0).on_hover_text(if np_open { "Close Now Playing" } else { "Open Now Playing" });
                 if r.clicked() {
-                    self.navigate(View::NowPlaying);
+                    self.toggle_now_playing();
                 }
                 ui.add_space(4.0);
                 let text_w = (ui.available_width() - 44.0).max(60.0);
@@ -518,7 +520,7 @@ impl App {
                     ui.set_width(text_w);
                     let t = ui.add(egui::Label::new(RichText::new(&s.title).font(font_bold(14.5)).color(TEXT)).truncate().sense(Sense::click()));
                     if t.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        self.navigate(View::NowPlaying);
+                        self.toggle_now_playing();
                     }
                     let a = ui.add(egui::Label::new(RichText::new(&s.artist).font(font(12.5)).color(TEXT_DIM)).truncate().sense(Sense::click()));
                     if a.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
@@ -540,7 +542,7 @@ impl App {
                 let total = 32.0 * 4.0 + 40.0 + 14.0 * 4.0;
                 ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
                 ui.spacing_mut().item_spacing.x = 14.0;
-                if glyph_btn(ui, "\u{1F500}", 32.0, self.p.shuffle, self.accent, "Shuffle (S)").clicked() {
+                if tool_btn(ui, Icon::Shuffle, 32.0, self.p.shuffle, self.accent, "Shuffle (S)").clicked() {
                     self.toggle_shuffle();
                 }
                 if icon_btn(ui, Icon::Prev, 32.0, TEXT_DIM, "Previous (Ctrl+\u{2190})").clicked() {
@@ -552,12 +554,12 @@ impl App {
                 if icon_btn(ui, Icon::Next, 32.0, TEXT_DIM, "Next (Ctrl+\u{2192})").clicked() {
                     self.next(true, 0.0);
                 }
-                let (g, tip) = match self.p.repeat {
-                    Repeat::Off => ("\u{1F501}", "Repeat: off (R)"),
-                    Repeat::All => ("\u{1F501}", "Repeat: all (R)"),
-                    Repeat::One => ("\u{1F502}", "Repeat: one (R)"),
+                let (icon, tip) = match self.p.repeat {
+                    Repeat::Off => (Icon::Repeat, "Repeat: off (R)"),
+                    Repeat::All => (Icon::Repeat, "Repeat: all (R)"),
+                    Repeat::One => (Icon::RepeatOne, "Repeat: one (R)"),
                 };
-                if glyph_btn(ui, g, 32.0, self.p.repeat != Repeat::Off, self.accent, tip).clicked() {
+                if tool_btn(ui, icon, 32.0, self.p.repeat != Repeat::Off, self.accent, tip).clicked() {
                     self.cycle_repeat();
                 }
             });
@@ -589,19 +591,19 @@ impl App {
             if vol_resp.response.hovered() && scroll != 0.0 {
                 self.set_volume(self.p.volume + scroll.signum() * 0.04);
             }
-            let vg = if self.p.muted || self.p.volume == 0.0 {
-                "\u{1F507}"
+            let level = if self.p.muted || self.p.volume == 0.0 {
+                0
             } else if self.p.volume < 0.35 {
-                "\u{1F508}"
+                1
             } else if self.p.volume < 0.7 {
-                "\u{1F509}"
+                2
             } else {
-                "\u{1F50A}"
+                3
             };
-            if glyph_btn(ui, vg, 30.0, false, self.accent, &format!("Volume {}% (M to mute)", (self.p.volume * 100.0).round())).clicked() {
+            if tool_btn(ui, Icon::Volume(level), 32.0, false, self.accent, &format!("Volume {}% (M to mute)", (self.p.volume * 100.0).round())).clicked() {
                 self.toggle_mute();
             }
-            if glyph_btn(ui, "\u{29C9}", 30.0, false, self.accent, "Mini player (Ctrl+M)").clicked() {
+            if tool_btn(ui, Icon::MiniPlayer, 32.0, false, self.accent, "Mini player (Ctrl+M)").clicked() {
                 self.toggle_mini();
             }
             let sleep_active = self.sleep.is_some();
@@ -610,19 +612,15 @@ impl App {
                 Some(SleepTimer::EndOfSong) => "Sleep timer: end of this song".into(),
                 None => "Sleep timer".into(),
             };
-            if glyph_btn(ui, "\u{263E}", 30.0, sleep_active, self.accent, &sleep_tip).clicked() {
+            if tool_btn(ui, Icon::Moon, 32.0, sleep_active, self.accent, &sleep_tip).clicked() {
                 self.modal = Modal::SleepTimer;
             }
-            if glyph_btn(ui, "\u{2630}", 30.0, self.show_queue, self.accent, "Queue (Q)").clicked() {
+            if tool_btn(ui, Icon::Queue, 32.0, self.show_queue, self.accent, "Queue (Q)").clicked() {
                 self.show_queue = !self.show_queue;
             }
             let np = self.view == View::NowPlaying;
-            if glyph_btn(ui, "\u{1F3A4}", 30.0, np, self.accent, "Lyrics and Now Playing (N)").clicked() {
-                if np {
-                    self.go_back();
-                } else {
-                    self.navigate(View::NowPlaying);
-                }
+            if tool_btn(ui, Icon::Lyrics, 32.0, np, self.accent, "Lyrics and Now Playing (N)").clicked() {
+                self.toggle_now_playing();
             }
         });
     }

@@ -102,7 +102,7 @@ fn action_bar(ui: &mut Ui, accent: Color32, playing_here: bool, shuffle_on: bool
             if play_button(ui, 56.0, playing_here, accent).clicked() {
                 play = true;
             }
-            if glyph_btn(ui, "\u{1F500}", 40.0, shuffle_on, accent, "Shuffle play").clicked() {
+            if tool_btn(ui, Icon::Shuffle, 40.0, shuffle_on, accent, "Shuffle play").clicked() {
                 shuffle = true;
             }
             glyph_btn(ui, "\u{22EF}", 40.0, false, accent, "More options")
@@ -116,7 +116,9 @@ fn card(ui: &mut Ui, song: &Song, w: f32, accent: Color32, round: bool) -> (egui
     let (rect, resp) = ui.allocate_exact_size(vec2(w, w + 58.0), Sense::click());
     let mut play_resp = resp.clone();
     if ui.is_rect_visible(rect) {
-        let hovered = resp.hovered();
+        // contains_pointer, not hovered: the play button covers part of the
+        // card, and hovering it used to hide it again (flicker)
+        let hovered = resp.contains_pointer();
         let t = ui.ctx().animate_bool(resp.id.with("hov"), hovered);
         if t > 0.0 {
             ui.painter().rect_filled(rect.expand(8.0), 10.0, with_alpha(CARD_HOVER, t));
@@ -130,13 +132,19 @@ fn card(ui: &mut Ui, song: &Song, w: f32, accent: Color32, round: bool) -> (egui
             }
             paint_art(ui, art_rect, Some(song), 8.0);
         }
-        if t > 0.0 && !round {
-            let c = pos2(art_rect.right() - 30.0, art_rect.bottom() - 30.0 + (1.0 - t) * 8.0);
-            let pr = Rect::from_center_size(c, vec2(46.0, 46.0));
-            play_resp = ui.interact(pr, resp.id.with("play"), Sense::click());
-            ui.painter().circle_filled(c + vec2(0.0, 3.0), 23.0, Color32::from_black_alpha((80.0 * t) as u8));
-            ui.painter().circle_filled(c, 23.0, with_alpha(accent, t));
-            paint_icon(ui.painter(), Icon::Play, c + vec2(1.5, 0.0), 18.0, with_alpha(on_accent(accent), t));
+        if !round {
+            // the button always exists (at its resting spot) so the layout of
+            // widgets never changes between frames
+            let rest = pos2(art_rect.right() - 30.0, art_rect.bottom() - 30.0);
+            play_resp = ui.interact(Rect::from_center_size(rest, vec2(46.0, 46.0)), resp.id.with("play"), Sense::click());
+            if t > 0.0 {
+                let ph = ui.ctx().animate_bool_with_time(play_resp.id.with("h"), play_resp.hovered(), 0.12);
+                let c = rest + vec2(0.0, (1.0 - t) * 8.0);
+                let r = 23.0 * (1.0 + ph * 0.06);
+                ui.painter().circle_filled(c + vec2(0.0, 3.0), r, Color32::from_black_alpha((80.0 * t) as u8));
+                ui.painter().circle_filled(c, r, with_alpha(accent, t));
+                paint_icon(ui.painter(), Icon::Play, c + vec2(1.5, 0.0), 18.0, with_alpha(on_accent(accent), t));
+            }
         }
         let ty = art_rect.bottom() + 10.0;
         let g = truncate_galley(ui.painter(), &song.title, font_bold(14.5), TEXT, w);
@@ -219,7 +227,7 @@ impl App {
                 ui.spacing_mut().item_spacing.x = gap;
                 for (name, single, ids, view) in chunk {
                     let (rect, resp) = ui.allocate_exact_size(vec2(tw, 60.0), Sense::click());
-                    let hovered = resp.hovered();
+                    let hovered = resp.contains_pointer();
                     ui.painter().rect_filled(rect, 6.0, if hovered { with_alpha(Color32::WHITE, 0.16) } else { with_alpha(Color32::WHITE, 0.08) });
                     let cover = Rect::from_min_size(rect.min, vec2(60.0, 60.0));
                     let cr = CornerRadius { nw: 6, sw: 6, ne: 0, se: 0 };
@@ -744,7 +752,7 @@ impl App {
                 if play_button(ui, 48.0, false, accent).on_hover_text("Play").clicked() {
                     play = true;
                 }
-                if glyph_btn(ui, "\u{1F500}", 38.0, false, accent, "Shuffle play").clicked() {
+                if tool_btn(ui, Icon::Shuffle, 38.0, false, accent, "Shuffle play").clicked() {
                     shuffle = true;
                 }
                 (play, shuffle, ())

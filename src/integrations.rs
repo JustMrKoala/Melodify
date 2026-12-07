@@ -14,6 +14,8 @@ pub struct NowPlaying {
     pub position: f64,
     pub duration: f64,
     pub paused: bool,
+    /// the synced lyric line being sung right now
+    pub lyric: Option<String>,
 }
 
 enum DiscordMsg {
@@ -49,6 +51,7 @@ impl Discord {
                     || a.artist != b.artist
                     || a.paused != b.paused
                     || a.image_url != b.image_url
+                    || a.lyric != b.lyric
                     || (!b.paused && ((b.position - a.position).abs() > 3.0))
             }
             _ => true,
@@ -73,9 +76,17 @@ fn discord_thread(rx: Receiver<DiscordMsg>, mut enabled: bool) {
     let mut state_at = Instant::now();
     let mut dirty = false;
     let mut last_attempt: Option<Instant> = None;
+    // Discord accepts about one update every few seconds; lyric lines can
+    // change faster, so updates are spaced out and only the newest is sent
+    const MIN_GAP: Duration = Duration::from_millis(2500);
+    let mut last_sent: Option<Instant> = None;
 
     loop {
-        match rx.recv_timeout(Duration::from_secs(5)) {
+        let wait = match last_sent {
+            Some(t) if dirty => MIN_GAP.saturating_sub(t.elapsed()).max(Duration::from_millis(50)),
+            _ => Duration::from_secs(5),
+        };
+        match rx.recv_timeout(wait) {
             Ok(DiscordMsg::Update(np)) => {
                 state = np;
                 state_at = Instant::now();
@@ -107,10 +118,11 @@ fn discord_thread(rx: Receiver<DiscordMsg>, mut enabled: bool) {
                 dirty = true;
             }
         }
-        if !dirty {
+        if !dirty || last_sent.is_some_and(|t| t.elapsed() < MIN_GAP) {
             continue;
         }
         let Some(c) = client.as_mut() else { continue };
+        last_sent = Some(Instant::now());
         let pos = state.as_ref().map(|np| np.position + if np.paused { 0.0 } else { state_at.elapsed().as_secs_f64() });
         let res = match &state {
             None => c.clear_activity(),
@@ -141,26 +153,42 @@ fn discord_thread(rx: Receiver<DiscordMsg>, mut enabled: bool) {
 pub const DISCORD_LOGO_URL: &str = "https://raw.githubusercontent.com/JustMrKoala/Melodify/main/assets/discord.png";
 
 fn build_activity(np: &NowPlaying, pos: f64) -> discord_rich_presence::activity::Activity<'static> {
-    use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, StatusDisplayType, Timestamps};
+    use discord_rich_presence::activity::{Activity, ActivityType, Assets, Button, Timestamps};
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0);
     let start = now - pos as i64;
     let cover = np.image_url.clone().unwrap_or_else(|| DISCORD_LOGO_URL.to_string());
-    let mut assets = Assets::new().large_image(cover).large_text(clamp(&np.title, 128));
+    let mut assets = Assets::new().large_image(cover).large_text(clamp(&format!("{} by {}", np.title, np.artist), 128));
     assets = if np.paused {
         assets.small_image(DISCORD_LOGO_URL).small_text("Paused")
     } else if np.image_url.is_some() {
-        assets.small_image(DISCORD_LOGO_URL).small_text("Melodify")
+        assets.small_image(DISCORD_LOGO_URL).small_text("MelodifyX")
     } else {
         assets
     };
+    // The status line reads "Listening to MelodifyX" (the app's name). The
+    // card uses Unicode letter styles, like the Python version did: the line
+    // being sung in bold, the artist in italics.
+    let (details, state) = match (&np.lyric, np.paused) {
+        (_, true) => (
+            fancy::bold(&np.title),
+            format!(
+                "\u{23F8} {} \u{2022} {} {} / {}",
+                fancy::small_caps("paused"),
+                fancy::bar(pos, np.duration, 10),
+                fancy::time(pos),
+                fancy::time(np.duration)
+            ),
+        ),
+        (Some(line), false) => (format!("\u{266B} {}", fancy::bold(line)), format!("{} \u{2022} {}", np.title, fancy::italic(&np.artist))),
+        (None, false) => (fancy::bold(&np.title), format!("\u{266A} {}", fancy::italic(&format!("by {}", np.artist)))),
+    };
     let mut act = Activity::new()
         .activity_type(ActivityType::Listening)
-        .status_display_type(StatusDisplayType::Details)
-        .details(clamp(&np.title, 128))
-        .state(clamp(&if np.paused { format!("{} (paused)", np.artist) } else { np.artist.clone() }, 128))
+        .details(clamp(&details, 128))
+        .state(clamp(&state, 128))
         .assets(assets);
     if !np.paused && np.duration > 0.0 {
         act = act.timestamps(Timestamps::new().start(start).end(start + np.duration as i64));
@@ -171,12 +199,87 @@ fn build_activity(np: &NowPlaying, pos: f64) -> discord_rich_presence::activity:
     act
 }
 
+/// Discord counts text length in UTF-16 units (styled letters take two) and
+/// ignores fields shorter than two characters.
 fn clamp(s: &str, n: usize) -> String {
-    let mut out: String = s.chars().take(n).collect();
+    let mut out = String::new();
+    let mut units = 0;
+    for ch in s.chars() {
+        units += ch.len_utf16();
+        if units > n {
+            break;
+        }
+        out.push(ch);
+    }
     if out.chars().count() < 2 {
         out.push_str("  ");
     }
     out
+}
+
+/// Unicode letter styles for the Discord card.
+mod fancy {
+    fn map(text: &str, upper: u32, lower: u32, digit: Option<u32>) -> String {
+        text.chars()
+            .map(|c| {
+                let o = c as u32;
+                let styled = match c {
+                    'A'..='Z' => char::from_u32(upper + o - 'A' as u32),
+                    'a'..='z' => char::from_u32(lower + o - 'a' as u32),
+                    '0'..='9' => digit.and_then(|d| char::from_u32(d + o - '0' as u32)),
+                    _ => None,
+                };
+                styled.unwrap_or(c)
+            })
+            .collect()
+    }
+
+    /// Mathematical bold letters and digits.
+    pub fn bold(text: &str) -> String {
+        map(text, 0x1D400, 0x1D41A, Some(0x1D7CE))
+    }
+
+    /// Sans serif italic letters.
+    pub fn italic(text: &str) -> String {
+        map(text, 0x1D608, 0x1D622, None)
+    }
+
+    /// Small capitals.
+    pub fn small_caps(text: &str) -> String {
+        const SC: [char; 26] = [
+            '\u{1D00}', '\u{0299}', '\u{1D04}', '\u{1D05}', '\u{1D07}', '\u{A730}', '\u{0262}', '\u{029C}', '\u{026A}',
+            '\u{1D0A}', '\u{1D0B}', '\u{029F}', '\u{1D0D}', '\u{0274}', '\u{1D0F}', '\u{1D18}', '\u{01EB}', '\u{0280}',
+            's', '\u{1D1B}', '\u{1D1C}', '\u{1D20}', '\u{1D21}', 'x', '\u{028F}', '\u{1D22}',
+        ];
+        text.chars()
+            .map(|c| if c.is_ascii_alphabetic() { SC[(c.to_ascii_lowercase() as u8 - b'a') as usize] } else { c })
+            .collect()
+    }
+
+    /// Progress drawn with filled and empty parallelograms.
+    pub fn bar(pos: f64, dur: f64, width: usize) -> String {
+        let frac = if dur > 0.0 { (pos / dur).clamp(0.0, 1.0) } else { 0.0 };
+        let filled = (frac * width as f64).round() as usize;
+        format!("{}{}", "\u{25B0}".repeat(filled), "\u{25B1}".repeat(width - filled))
+    }
+
+    pub fn time(secs: f64) -> String {
+        let s = secs.max(0.0) as u64;
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn styles() {
+            assert_eq!(super::bold("Hi 5!"), "\u{1D407}\u{1D422} \u{1D7D3}!");
+            assert_eq!(super::italic("Ab"), "\u{1D608}\u{1D623}");
+            assert_eq!(super::small_caps("paused"), "\u{1D18}\u{1D00}\u{1D1C}s\u{1D07}\u{1D05}");
+            assert_eq!(super::bar(50.0, 100.0, 4), "\u{25B0}\u{25B0}\u{25B1}\u{25B1}");
+            // non latin text stays as it is
+            assert_eq!(super::bold("\u{041F}\u{0440}\u{0438}"), "\u{041F}\u{0440}\u{0438}");
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -269,6 +372,7 @@ mod tests {
             position: 30.0,
             duration: 253.0,
             paused: false,
+            lyric: Some("Test lyric line".into()),
         };
         c.set_activity(build_activity(&np, 30.0)).unwrap();
         let (_, reply) = c.recv().unwrap();
