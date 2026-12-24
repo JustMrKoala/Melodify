@@ -12,6 +12,8 @@ Search YouTube or paste a link, download the audio, and play your library offlin
 
 Grab `Melodify.exe` from the [latest release](https://github.com/JustMrKoala/Melodify/releases/latest). It is a single portable file.
 
+For Android, download `Melodify-android.apk` from the same page, open it on your phone and allow installing from that source. Phones from before about 2017 may need `Melodify-android-32bit.apk`.
+
 For search and downloads Melodify needs `yt-dlp` (in your PATH, next to the exe, or set in Settings). `ffmpeg` is optional and lets downloads be converted to M4A or MP3. Both can be installed with `winget install yt-dlp` and `winget install ffmpeg`.
 
 ## Features
@@ -49,6 +51,26 @@ For search and downloads Melodify needs `yt-dlp` (in your PATH, next to the exe,
 * Now Playing screen tinted by the cover, with a live spectrum visualizer
 * Mini player that stays on top
 * Command palette (Ctrl + K), accent colours, interface scale and compact rows
+
+## Android
+
+`android/` holds a native Android version (Android 8 and up, Kotlin with Compose and Media3) with the same look and the same YouTube Music search:
+
+* Search songs, videos and artists, or share a link from the YouTube app to Melodify
+* Songs are downloaded to the phone by a built in yt-dlp and play offline, with their covers and synced lyrics
+* Plays in the background with controls in the notification and on the lock screen
+* Queue, shuffle, repeat, playlists, likes, equalizer presets, playback speed and a sleep timer
+* Takes over likes, playlists and songs from the PC: copy `library.json` to the phone and pick it in Settings
+
+Not in the Android version: crossfade, the visualizer, stats and Discord status.
+
+Build it with a JDK 17 or 21 and the Android SDK (platform 35):
+
+```powershell
+cd android; .\gradlew assembleRelease
+```
+
+The APKs land in `android/app/build/outputs/apk/release`; nearly every phone needs `arm64-v8a`. The APK contains [youtubedl-android](https://github.com/JunkFood02/youtubedl-android), which is GPL 3.0.
 
 ## Keyboard shortcuts
 
